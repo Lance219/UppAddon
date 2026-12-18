@@ -111,7 +111,7 @@ public:
 		if(value < 0 || IsNull(value))
 			value = std::numeric_limits<decltype(paddingLeft)>::max();
 		ASSERT(value <= std::numeric_limits<decltype(paddingLeft)>::max());
-		paddingLeft = paddingRight = paddingBottom = paddingTop = value;
+		marginLeft = marginRight = marginBottom = marginTop = value;
 		return *this;
 	}
 
@@ -119,7 +119,7 @@ public:
 		if(value < 0 || IsNull(value))
 			value = std::numeric_limits<decltype(paddingLeft)>::max();
 		ASSERT(value <= std::numeric_limits<decltype(paddingLeft)>::max());
-		paddingLeft = value;
+		marginLeft = value;
 		return *this;
 	}
 
@@ -127,7 +127,7 @@ public:
 		if(value < 0 || IsNull(value))
 			value = std::numeric_limits<decltype(paddingLeft)>::max();
 		ASSERT(value <= std::numeric_limits<decltype(paddingLeft)>::max());
-		paddingRight = value;
+		marginRight = value;
 		return *this;
 	}
 
@@ -135,7 +135,7 @@ public:
 		if(value < 0 || IsNull(value))
 			value = std::numeric_limits<decltype(paddingLeft)>::max();
 		ASSERT(value <= std::numeric_limits<decltype(paddingLeft)>::max());
-		paddingTop = value;
+		marginTop = value;
 		return *this;
 	}
 
@@ -145,39 +145,39 @@ public:
 		
 		ASSERT(value <= std::numeric_limits<decltype(paddingLeft)>::max());
 		
-		paddingBottom = value;
+		marginBottom = value;
 		return *this;
 	}
 	
 	int	MarginLeft()const{
-		int v = paddingLeft;
+		int v = marginLeft;
 		
-		if( v == std::numeric_limits<decltype(paddingLeft)>::max() )
+		if( v == std::numeric_limits<decltype(marginLeft)>::max() )
 			v = Null;
 		return v;
 	}
 
 	int	MarginRight()const{
-		int v = paddingRight;
+		int v = marginRight;
 		
-		if( v == std::numeric_limits<decltype(paddingLeft)>::max() )
+		if( v == std::numeric_limits<decltype(marginLeft)>::max() )
 			v = Null;
 		return v;
 	}
 
 
 	int	MarginTop()const{
-		int v = paddingTop;
+		int v = marginTop;
 		
-		if( v == std::numeric_limits<decltype(paddingLeft)>::max() )
+		if( v == std::numeric_limits<decltype(marginLeft)>::max() )
 			v = Null;
 		return v;
 	}
 
 	int	MarginBottom()const{
-		int v = paddingBottom;
+		int v = marginBottom;
 		
-		if( v == std::numeric_limits<decltype(paddingLeft)>::max() )
+		if( v == std::numeric_limits<decltype(marginLeft)>::max() )
 			v = Null;
 		return v;
 	}
@@ -338,7 +338,8 @@ public:
 	String ToString()const{
 		String s;
 		using Upp::Format;
-		s<<"Font:"<<font<<", paper:"<<bg<<", ink:"<<fg<<", line color:"<<bordercolor
+		s<<"Font:"<<FaceName()<<','<<FontHeight()<<','<<FontWidth()<<','<<Bold()<<','<<
+		 Italic()<<','<<Underline()<<','<<Strikeout()<<"; paper:"<<bg<<"; ink:"<<fg<<", line color:"<<bordercolor
 		 <<Format("\npadding:%d,%d,%d,%d", paddingLeft, paddingRight, paddingTop, paddingBottom)
 		 <<Format("\nborder:%d,%d,%d, %d", static_cast<int>(flags.borderLeft),
 			static_cast<int>(flags.borderRight), static_cast<int>(flags.borderTop),
@@ -353,7 +354,7 @@ public:
 	
 	
 	
-private:
+//private:
 #include "CellFormatBitfields.h"
 	Upp::Font	font;
 	uint8		paddingLeft, paddingRight, paddingTop, paddingBottom;

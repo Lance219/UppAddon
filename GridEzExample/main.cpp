@@ -108,13 +108,13 @@ void MyApp::AppleFS()
 			.NoBorders();
 		
 		fs.FitColumns();
-		fs.AddColumn(600/* width */,0 /* field no */).ScaleWeight(10); // item description
+		fs.AddColumn(600/* width */,0 /* field no */).PaddingRight(20).ScaleWeight(10); // item description
 		fs.AddColumn(20); // gap of 20 pixels wide
-		fs.AddColumn(150,1).HorzAlign(ALIGN_RIGHT).ScaleWeight(7); // 3months ends march 26 ,2016
+		fs.AddColumn(150,1).HorzAlign(ALIGN_RIGHT).PaddingRight(20).ScaleWeight(7); // 3months ends march 26 ,2016
 		fs.AddColumn(20); // gap
-		fs.AddColumn(150,2).HorzAlign(ALIGN_RIGHT).ScaleWeight(7); // 3months ends march 28 ,2015
+		fs.AddColumn(150,2).HorzAlign(ALIGN_RIGHT).PaddingRight(20).ScaleWeight(7); // 3months ends march 28 ,2015
 		fs.AddColumn(20); // separator
-		fs.AddColumn(150,3).HorzAlign(ALIGN_RIGHT).ScaleWeight(7); // 6 months ends march 26 ,2016
+		fs.AddColumn(150,3).HorzAlign(ALIGN_RIGHT).PaddingRight(20).ScaleWeight(7); // 6 months ends march 26 ,2016
 		fs.AddColumn(20);
 		fs.AddColumn(150,4).HorzAlign(ALIGN_RIGHT).ScaleWeight(7); // 6 months ends march 28 ,2015
 

@@ -29,8 +29,8 @@ topic "";
 [s3; &]
 [s3; &]
 [s1;:lz`:`:StrLiteral: [*3 StrLiteral]&]
-[s2;%% StrLiteral is used to separate a const char `* from a compile 
-time ASCIIZ constant. However, any ASCIIZ that`'s guaranteed 
+[s2;%% StrLiteral is used to differentiate a [@8 const char `*] from 
+a compile time ASCIIZ constant. However, any ASCIIZ that`'s guaranteed 
 to outlive certain purpose can be treated as StrLiteral to potentially 
 improve performance or reduce memory foot print.&]
 [s3; &]

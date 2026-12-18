@@ -60,8 +60,14 @@ bool CellFormat::NoPropertiesSet()const
 bool CellFormat::operator == (const Self& rhs)const
 {
 	return fg == rhs.fg && bg == rhs.bg && bordercolor == rhs.bordercolor &&
+//		paddingLeft==rhs.paddingLeft && paddingRight==rhs.paddingRight &&
+//		paddingTop == rhs.paddingTop && paddingBottom==rhs.paddingBottom &&
+//		marginLeft==rhs.marginLeft && marginRight==rhs.marginRight &&
+//		marginBottom==rhs.marginBottom && marginTop==rhs.marginTop &&
+// Note: the following compares paddings and margins. In order for it to work,
+//       each padding/margin must be 8-bit wide, properly aligned, and located
+//		 adjacently.
 		*(int64*)&paddingLeft == *(int64*)&rhs.paddingLeft &&
-//		((int32*)&paddingTop)[1] == ((int32*)&rhs.paddingTop)[1] &&
 		FaceName() == rhs.FaceName() && FontHeight() == rhs.FontHeight() &&
 		FontWidth() == rhs.FontWidth() && Bold() == rhs.Bold() &&
 		Italic() == rhs.Italic() && Underline() == rhs.Underline() &&
@@ -186,7 +192,7 @@ void CellPainter::DrawBorders()
 }
 
 #define CELL_FORMAT_COMPOSE(prop_name, r, c, g)                                                \
-	(!IsNull(r.prop_name())   ? r.prop_name()                                                  \
+	prop_name(!IsNull(r.prop_name())   ? r.prop_name()                                                  \
 	 : !IsNull(c.prop_name()) ? c.prop_name()                                                  \
 	                          : g.prop_name())
 #define CELL_FORMAT_FLAGGED_COMPOSE(flag, prop_name, r, c, g)\
@@ -194,11 +200,10 @@ void CellPainter::DrawBorders()
 
 void CellFormat::Compose(const CellFormat& row, const CellFormat& col, const CellFormat& grid)
 {
-	Ink(CELL_FORMAT_COMPOSE(Ink, row, col, grid));
-	Paper(CELL_FORMAT_COMPOSE(Paper, row, col, grid));
-	BorderColor(CELL_FORMAT_COMPOSE(BorderColor, row, col, grid));
-
-	Bold(CELL_FORMAT_COMPOSE(Bold, row, col, grid));
+	CELL_FORMAT_COMPOSE(Ink, row, col, grid);
+	CELL_FORMAT_COMPOSE(Paper, row, col, grid);
+	CELL_FORMAT_COMPOSE(BorderColor, row, col, grid);
+	CELL_FORMAT_COMPOSE(Bold, row, col, grid);
 
 	int b = row.BorderLeft();
 	if(b == BORDER_NULL) {
@@ -247,11 +252,14 @@ void CellFormat::Compose(const CellFormat& row, const CellFormat& col, const Cel
 			b = grid.VertAlign();
 	}
 	VertAlign(b);
-
-	PaddingLeft(CELL_FORMAT_COMPOSE(PaddingLeft, row, col, grid));
-	PaddingRight(CELL_FORMAT_COMPOSE(PaddingRight, row, col, grid));
-	PaddingTop(CELL_FORMAT_COMPOSE(PaddingTop, row, col, grid));
-	PaddingBottom(CELL_FORMAT_COMPOSE(PaddingBottom, row, col, grid));
+	CELL_FORMAT_COMPOSE(PaddingLeft, row, col, grid);
+	CELL_FORMAT_COMPOSE(PaddingRight, row, col, grid);
+	CELL_FORMAT_COMPOSE(PaddingTop, row, col, grid);
+	CELL_FORMAT_COMPOSE(PaddingBottom, row, col, grid);
+	CELL_FORMAT_COMPOSE(MarginLeft, row, col, grid);
+	CELL_FORMAT_COMPOSE(MarginRight, row, col, grid);
+	CELL_FORMAT_COMPOSE(MarginTop, row, col, grid);
+	CELL_FORMAT_COMPOSE(MarginBottom, row, col, grid);
 	CELL_FORMAT_FLAGGED_COMPOSE(flags.faceNotNull, FaceName, row, col, grid);
 	CELL_FORMAT_FLAGGED_COMPOSE(flags.boldNotNull, Bold, row, col, grid);
 	CELL_FORMAT_FLAGGED_COMPOSE(flags.heightNotNull, FontHeight, row, col, grid);

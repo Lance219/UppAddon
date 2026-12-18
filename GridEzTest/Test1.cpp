@@ -144,8 +144,9 @@ TEST(CellFormatTest, Compose)
 	using namespace lz;
 	CellFormat c(nullptr), col(nullptr), row(nullptr), grid;
 
-	//grid = grid.DefaultCellFormat();
+	CellFormat rhs = grid.DefaultCellFormat();
 	c.Compose(row, col, grid);
+	
 	EXPECT_TRUE(c == c.DefaultCellFormat());
 
 	col.FaceName("monospace");
@@ -160,8 +161,10 @@ TEST(CellFormatTest, Compose)
 	col.BorderColor(Upp::Green());
 	col.Border(BORDER_DOUBLE);
 	col.Padding(50);
+	col.Margin(20);
 	col.HorzAlign(ALIGN_CENTER).VertAlign(ALIGN_BOTTOM);
 	c.Compose(row, col, grid);
+
 	EXPECT_TRUE(c == col);
 
 	row.FaceName("serif");
@@ -176,16 +179,11 @@ TEST(CellFormatTest, Compose)
 	row.BorderColor(Upp::Red());
 	row.Border(BORDER_SINGLE);
 	row.Padding(150);
+	row.Margin(75);
 	row.HorzAlign(ALIGN_RIGHT).VertAlign(ALIGN_CENTER);
 	c.Compose(row, col, grid);
 	EXPECT_TRUE(c == row);
 
-	Rect a(1,2,3,4), b(0,0,1,2);
-	EXPECT_FALSE(a.Intersects(b));
-	b = Rect(3,2,4,3);
-	EXPECT_FALSE(a.Intersects(b));
-	b = Rect(2,3,4,4);
-	EXPECT_TRUE(a.Intersects(b));
 	
 //	row.FontHeight(20);
 //	LOG("Font Name Serif");

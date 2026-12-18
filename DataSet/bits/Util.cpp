@@ -166,16 +166,17 @@ String sql_quote(const char * s)
 	
 	String t;
 	t<<'\'';
+	DUMP(s);
 	while(*s!='\0'){
 		t<<*s;
-		if(*s=='\'' || *s=='\\')
+		if(*s=='\'' )//|| *s=='\\')
 			t<<*s;
 		
 		++s;
 	}
 	t<<"'";
 	// for testing, compare with
-	
+	DUMP(t);
 	return t;
 }
 

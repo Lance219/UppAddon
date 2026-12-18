@@ -29,7 +29,7 @@ class RecordSet
 			{
 				char buff[sizeof ( RecordSet ) ];
 			};
-			memcpy(this, &rs, sizeof(*this));
+			memcpy((void*)this, &rs, sizeof(*this));
 			new(&rs)RecordSet;
 //			data = nullptr;
 //			std::swap ( * ( s* ) this, * ( s* ) &rs );

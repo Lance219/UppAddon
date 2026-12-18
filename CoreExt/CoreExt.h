@@ -62,6 +62,10 @@ enum class tribool : char {
 	Null,  Unknown  = Null
 };
 
+inline String AsString(tribool b)
+{
+	return Upp::String(b==tribool::Null ? "Null" : b==tribool::True ?"True":"False");
+}
 // a compile time
 // const char * s = "Hello, world!";
 // has program life time.
@@ -197,5 +201,10 @@ inline bool Upp::IsNull(const lz::tribool& b)
 	return b == lz::tribool::Null;
 }
 
-
+//namespace Upp{
+//	template <>
+//	String ToString(lz::tribool b)
+//	{
+//	}
+//}
 #endif
