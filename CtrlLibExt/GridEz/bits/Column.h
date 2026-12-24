@@ -12,16 +12,12 @@ public:
 				datacolumn ( -1 ), hidden(false), scaleweight(0),
 				canresize(true),format(nullptr),edit(nullptr) { }
 
-	int		Width() const
-	{
-		return width == 0xffff ? -1 : width;
-	}
+	int		Width() const { return static_cast<int16>(width); }
 	
 	
 	Column& Width ( int w );
 
-	//int		FullWidth() const {	return naturalwidth == 0xffff ? -1 : naturalwidth;}
-	int		FullWidth() const {	return static_cast<int16>(naturalwidth); }
+	int		FullWidth() const {	return static_cast<int16>(naturalwidth);}
 	Self&   FullWidth(int _width){
 			if( _width< DEFAULT_COL_WIDTH || _width>std::numeric_limits<decltype(naturalwidth)>::max()-1 )
 			{
@@ -34,6 +30,7 @@ public:
 			naturalwidth = _width;
 			return *this;
 	}
+	//int		FullWidthIfNoHidden() const { return hidden ? 0 : FullWidth();	}
 	bool	HasDefaultWidth()const {
 		return naturalwidth == std::numeric_limits<decltype(naturalwidth)>::max();
 	}

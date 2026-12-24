@@ -18,8 +18,10 @@ void CAManager::Set(Size& sz, int scrollX, int scrollY, int fixedLeftCols, int f
 void Accum::alloc(int fixedstart, int fixedend, int cx, OUT int& lcx, OUT int& ccx,
                   OUT int& rcx, OUT int& lcxf, OUT int& ccxf, OUT int& rcxf)
 {
-	if(ends.size() < 1)
+	if(ends.IsEmpty() || ends.GetCount() < fixedstart + fixedend) {
+		lcx = ccx = rcx = lcxf = ccxf = rcxf = 0;
 		return;
+	}
 
 	lcxf = fixedstart > 0 ? end(fixedstart - 1) - start(0) : 0;
 
@@ -55,10 +57,9 @@ void Accum::UpdateVisibles(int fixedstart, int fixedend, int cx)
 	// left, center, right in screen and full pic respectively
 	int w;
 
-	if(ends.size() < 1)
-		return;
-
 	visibles.Clear();
+	if(ends.IsEmpty() || ends.GetCount() < fixedstart + fixedend)
+		return;
 
 	alloc(fixedstart, fixedend, cx, l, c, r, lf, cf, rf);
 

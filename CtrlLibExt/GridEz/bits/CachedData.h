@@ -17,7 +17,7 @@ struct CachedData{
 	CAManager			map;
 	Size				orig_size;
 	int					orig_position;
-	int					resizing_rc;
+	int					resizing_rc = -1;
 	unsigned short		orig_dimension;
 	bool				is_row;//: 1;
 	Vector<short>		orig_dimensions;

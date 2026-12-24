@@ -46,12 +46,14 @@ struct Row : public Moveable<Row> {
 		bool modified : 1;
 
 		bool hasctrl : 1;
+		bool closed : 1 = false;
 
 		byte data_type : 3; // how the row's CellData values are stored
 
 		uint16 data_cnt;
 		uint16 max_col_no;
 		int16 height;
+		uint16 level = 0;
 		// union{
 		int64 datarowid;
 		Vector<Cell> cells;
@@ -112,6 +114,7 @@ private:
 
 	void AllocRowFormat();
 	bool HasRowData() const { return info != nullptr && lz::AsInt(info) % 4 == 0; }
+	bool IsClosed() const { return HasRowData() && info->closed; }
 
 	void GetCombinedDataIdNHeight(int64& dataid, int& height) const;
 	Row& StoreDataIDAndHeight(int64 dataid, int height);
@@ -125,6 +128,16 @@ public:
 	}
 
 	~Row();
+
+	int Level() const { return HasRowData() ? info->level : 0; }
+	Row& Level(uint16 level)
+	{
+		if(level != Level()) {
+			AllocRowFormat();
+			info->level = level;
+		}
+		return *this;
+	}
 
 //	Row& Bold(tribool v);
 	Cell& At(int col)

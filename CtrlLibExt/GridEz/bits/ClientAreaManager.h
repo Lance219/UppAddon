@@ -24,7 +24,7 @@ struct CAManager
 		
 		int TotalWidth()const
 		{
-			return ends.back();
+			return ends.IsEmpty() ? 0 : ends.back();
 		}
 		
 		int GridToFullPicture(int position)const
@@ -88,8 +88,8 @@ struct CAManager
 			int _start=start(index), _end=end(index)-1;
 			if(_start>=dimA && _start<dimA+dimFE && _start-dimA<scroll)
 				return _start-dimA;
-			if(_end>=dimA && _end<dimA+dimFE && _end-dimA>scroll+dimE)
-				return _end-dimA-dimE;
+			if(_end>=dimA && _end<dimA+dimFE && _end-dimA>=scroll+dimE)
+				return _end+1-dimA-dimE;
 			return scroll;
 		}
 		
@@ -152,8 +152,9 @@ struct CAManager
 		if(r == -1)
 			return -1;
 		y = row.GridToFullPicture(y);
+		// Collapsed descendants share the preceding visible row's bottom edge.
 		if(y>5 && r!=0 && Top(r)+5>y)
-			return r-1;
+			return int(std::lower_bound(row.ends.begin(), row.ends.end(), Top(r)) - row.ends.begin());
 		if(r>0 && Bottom(r)-5<y)
 			return r;
 		return -1;

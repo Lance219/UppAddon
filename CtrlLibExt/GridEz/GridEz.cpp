@@ -40,6 +40,102 @@ GridEz::GridEz()
 	DefaultRowHeightFromFont().DefaultColWidthFromFont();
 }
 
+GridEz& GridEz::TreeColumn(int col)
+{
+	treecol = col;
+	TreeChanged();
+	return *this;
+}
+
+bool GridEz::IsTreeRow(int row) const
+{
+	return treecol >= 0 && treecol < GetColCount() &&
+	       row >= GetIndexOfFirstNonfixedRow() && row <= GetIndexOfLastNonfixedRow();
+}
+
+bool GridEz::HasChildren(int row) const
+{
+	return IsTreeRow(row) && row < GetIndexOfLastNonfixedRow() &&
+	       rows[row + 1].Level() > rows[row].Level();
+}
+
+int GridEz::GetParentRow(int row) const
+{
+	if(!IsTreeRow(row) || rows[row].Level() == 0)
+		return -1;
+	int level = rows[row].Level();
+	for(int i = row - 1; i >= GetIndexOfFirstNonfixedRow(); --i)
+		if(rows[i].Level() < level)
+			return i;
+	return -1;
+}
+
+bool GridEz::IsOpen(int row) const
+{
+	return HasChildren(row) && !rows[row].IsClosed();
+}
+
+int GridEz::VisibleAncestor(int row) const
+{
+	for(int i = GetParentRow(row); i >= 0; i = GetParentRow(i))
+		if(rows[i].IsClosed())
+			row = i;
+	return row;
+}
+
+void GridEz::TreeChanged()
+{
+	if(cached_data.who == this) {
+		cached_data.who = nullptr;
+		cached_data.resizing_rc = -1;
+	}
+	int visible = VisibleAncestor(currow);
+	if(visible != currow) {
+		currow = visible;
+		ScrollInto(currow);
+	}
+	Refresh();
+}
+
+GridEz& GridEz::Open(int row, bool open)
+{
+	if(!HasChildren(row) || IsOpen(row) == open)
+		return *this;
+
+	rows[row].AllocRowFormat();
+	rows[row].info->closed = !open;
+	TreeChanged();
+	return *this;
+}
+
+GridEz& GridEz::SetCursor(int row)
+{
+	if(row >= 0 && row < GetCount()) {
+		currow = VisibleAncestor(row);
+		Refresh();
+	}
+	return *this;
+}
+
+GridEz& GridEz::ScrollInto(int row)
+{
+	if(row >= 0 && row < GetCount())
+		scrolly.Set(CellMap().row.MakeVisible(VisibleAncestor(row)));
+	return *this;
+}
+
+// Cell-relative geometry is shared by drawing and hit testing, including scrolled cells.
+Rect GridEz::TreeButtonRect(int row) const
+{
+	int step = Upp::DPI(20);
+	return Upp::RectC(rows[row].Level() * step, (GetRowHeight(row) - step) / 2, step, step);
+}
+
+bool GridEz::IsTreeButton(const CellPoint& cp) const
+{
+	return cp.col == treecol && HasChildren(cp.row) && TreeButtonRect(cp.row).Contains(cp.point);
+}
+
 bool GridEz::DetermineCellPosition(int screenr, int screenc, int region_index, int r,
                                    CellPainter& di)
 {
@@ -141,9 +237,8 @@ void GridEz::Paint(Draw& w)
 	PreparePainter();
 
 	CellPainter di(w, this);
+	Upp::Index<Ctrl *> visiblectrls;
 
-	// we will need another iteration to remove or hide old, visible Ctrls that are
-	// scrolled out of the screen or otherwise become invisible
 	// screenr: screen row index; r: full picture row index. screenc, c similar to these.
 	for(int screenr = 0; screenr < cached_data.map.row.visibles.GetCount(); ++screenr) {
 		auto& vr = cached_data.map.joined[screenr];
@@ -179,6 +274,7 @@ void GridEz::Paint(Draw& w)
 					if(!HasChildDeep(&c)){
 						Add(c);
 					}
+					visiblectrls.Add(&c);
 				}
 				else
 					di.text = row.GetText(di.col);
@@ -187,12 +283,34 @@ void GridEz::Paint(Draw& w)
 				di.Paint();
 		}
 	}
+
+	// A collapsed or scrolled-out cell no longer receives Paint. Detach its editor
+	// until the cell is visible again, keeping its value and ownership intact.
+	for(Ctrl *c : cellctrls)
+		if(c && visiblectrls.Find(c) < 0 && HasChildDeep(c)) {
+			Unbox(*c);
+			c->Remove();
+		}
+	cellctrls.Clear();
+	for(Ctrl *c : visiblectrls)
+		cellctrls.Add(c);
 }
 
 void GridEz::CheckUpdateCache() const
 {
 	// to be optimized
 	const_cast<GridEz*>(this)->PreparePainter();
+}
+
+const GridEz::CAManager& GridEz::CellMap() const
+{
+	// The layout cache is shared. Input may arrive before the next Paint.
+	const auto& map = cached_data.map;
+	if(cached_data.who != this || cached_data.orig_size != GetSize() ||
+	   map.row.ends.GetCount() != GetCount() || map.col.ends.GetCount() != GetColCount() ||
+	   map.row.scroll != scrolly || map.col.scroll != scrollx)
+		CheckUpdateCache();
+	return map;
 }
 
 void GridEz::PreparePainter()
@@ -208,38 +326,27 @@ void GridEz::PreparePainter()
 		return;
 	}
 	else {
+		if(cached_data.who != this)
+			cached_data.resizing_rc = -1;
 		cached_data.who = this;
-		cached_data.orig_size = sz;
 		cached_data.FlagMarkAll();
 	}
 
-	//	if(cached_data.x_dimension_recalculate || cached_data.y_dimension_recalculate)
-	{
-		DoColWidthNSbs(sz);
-		//		if(cached_data.x_dimension_recalculate)
-		DoColAccumulator();
-		//		if(cached_data.y_dimension_recalculate)
-		DoRowAccumulator();
-	}
+	DoRowAccumulator();
+	DoColWidthNSbs(sz);
+	DoColAccumulator();
+	cached_data.orig_size = GetSize();
 
-	cached_data.map.Set(sz, scrollx, scrolly, fixedleftcols, fixedrightcols, fixedtoprows,
-	                    fixedbtmrows);
-
-	cached_data.map.col.UpdateVisibles(fixedleftcols, fixedrightcols, sz.cx);
-
-	cached_data.map.row.UpdateVisibles(fixedtoprows, fixedbtmrows, sz.cy);
-
-	if(scrollx.GetSize() != Size{0, 0}) {
-		scrollx.SetTotal(cached_data.map.WidthOfEInFullPicture());
-
-		scrollx.SetPage(cached_data.map.WidthOfEInGrid());
-	}
-
-	if(scrolly.GetSize() != Size{0, 0}) {
-		scrolly.SetTotal(cached_data.map.HeightOfEInFullPicture());
-
-		scrolly.SetPage(cached_data.map.HeightOfEInGrid());
-	}
+	auto& map = cached_data.map;
+	map.Set(sz, scrollx, scrolly, fixedleftcols, fixedrightcols, fixedtoprows, fixedbtmrows);
+	// Collapsing a branch can put the old scroll position past the new last row.
+	// Clamp before looking up the first visible cell, even if the scrollbar disappeared.
+	scrollx.Set(scrollx, map.WidthOfEInGrid(), map.WidthOfEInFullPicture());
+	scrolly.Set(scrolly, map.HeightOfEInGrid(), map.HeightOfEInFullPicture());
+	map.col.scroll = scrollx;
+	map.row.scroll = scrolly;
+	map.col.UpdateVisibles(fixedleftcols, fixedrightcols, sz.cx);
+	map.row.UpdateVisibles(fixedtoprows, fixedbtmrows, sz.cy);
 
 	// construct the cached_data.map.joined matrix. see help file for
 	// the meaning of the member var 'joined'.
@@ -257,6 +364,9 @@ void GridEz::ConstructJoinedMatrix()
 
 	for(int i = 0; i < joinedCells.size(); ++i) {
 		Rect region = joinedCells[i];
+		// A hidden anchor must not paint its value over a visible sibling.
+		if(IsTreeRow(region.top) && cached_data.map.row.width(region.top) == 0)
+			continue;
 		--region.bottom;
 		--region.right;
 
@@ -296,16 +406,19 @@ void GridEz::DoColAccumulator()
 
 void GridEz::DoRowAccumulator()
 {
-	int t = 0, w;
-	CAManager::Accum& _rowacc = cached_data.map.row;
-	t = 0;
-
-	_rowacc.ends.SetCount(GetRowCount());
-
+	auto& ends = cached_data.map.row.ends;
+	ends.SetCount(GetRowCount());
+	int total = 0, closedLevel = INT_MAX;
 	for(int i = 0; i < GetRowCount(); ++i) {
-		w = rows[i].Height() == DEFAULT_ROW_HEIGHT ? defaultrowheight : rows[i].Height();
-		t += w;
-		_rowacc.ends[i] = t;
+		const Row& row = rows[i];
+		bool inTree = IsTreeRow(i);
+		int level = inTree ? row.Level() : 0;
+		// Equal ends give hidden rows zero layout height without changing their data.
+		if(level <= closedLevel) {
+			total += RowHeight(row);
+			closedLevel = inTree && row.IsClosed() ? level : INT_MAX;
+		}
+		ends[i] = total;
 	}
 }
 
@@ -313,6 +426,8 @@ GridEz& GridEz::SetRowCount(int n)
 {
 	if(n != GetRowCount() && n >= fixedtoprows + fixedbtmrows) {
 		rows.SetCount(n);
+		if(currow >= n)
+			currow = -1;
 		Refresh();
 	}
 
@@ -446,7 +561,8 @@ GridEz::Row& GridEz::InsertRow(int index, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
-	lz::AsInt(*p) = height == DEFAULT_ROW_HEIGHT ? 0 : (height << 2) + 1;
+	if(height != DEFAULT_ROW_HEIGHT)
+		p->Height(height);
 	return *p;
 }
 
@@ -508,6 +624,8 @@ Value GridEz::Get0(int row, int col) const
 
 GridEz& GridEz::Clear(bool columns)
 {
+	currow = -1;
+	curcol = -1;
 	rows.Clear();
 	joinedCells.Clear();
 	scrollx.Set(0);
@@ -519,6 +637,7 @@ GridEz& GridEz::Clear(bool columns)
 	if(columns)
 		cols.Clear();
 
+	Refresh();
 	return *this;
 }
 
@@ -526,10 +645,12 @@ GridEz& GridEz::ClearNonfixedRows()
 {
 	// to do: update joined cells info
 
+	currow = -1;
 	rows.Remove(fixedtoprows, GetCount() - GetFixedRowCount());
 
 	scrolly.Set(0);
 	scrolly.SetTotal(0);
+	Refresh();
 	return *this;
 }
 
@@ -543,12 +664,15 @@ void GridEz::MouseWheel(Point, int zdelta, dword) { scrolly.Wheel(zdelta); }
 
 void GridEz::LeftDown(Point p, dword flags)
 {
-//	auto cpc = GridPointToChildCtrl(p);
-//	if(cpc.ctrl){
-//		cpc.ctrl->LeftDown(cpc.point, flags);
-//		return;
-//	}
-	
+	auto cp = GridToCell(p);
+	if(IsTreeButton(cp)) {
+		if(IsWantFocus())
+			SetFocus();
+		curcol = treecol;
+		SetCursor(cp.row).Toggle(cp.row);
+		return;
+	}
+
 	if(cached_data.resizing_rc != -1) {
 		SetCapture();
 		if(cached_data.is_row) {
@@ -567,14 +691,13 @@ void GridEz::LeftDown(Point p, dword flags)
 		}
 		cached_data.orig_position = cached_data.is_row ? p.y : p.x;
 	}
-	auto cp = GridToCell(p);
-
 	if(cp.row != -1 && cp.row != currow && (IsFixedRowWantCursor() || !IsFixedRow(cp.row))) {
 		currow = cp.row;
 		Refresh();
 	}
 
-	if(cp.col != -1 && cp.col != curcol && (IsFixedColWantCursor() || !IsFixedCol(cp.col))) {
+	if(cp.col != -1 && cp.col != curcol &&
+	   (cp.col == treecol || IsFixedColWantCursor() || !IsFixedCol(cp.col))) {
 		curcol = cp.col;
 		Refresh();
 	}
@@ -589,6 +712,13 @@ void GridEz::LeftDown(Point p, dword flags)
 
 void GridEz::LeftDouble(Point p, dword flags)
 {
+	auto cp = GridToCell(p);
+	if(cp.col == treecol && HasChildren(cp.row)) {
+		// A double click starts with LeftDown, which already handles the button.
+		if(!IsTreeButton(cp))
+			Toggle(cp.row);
+		return;
+	}
 	if(WhenLeftDouble) {
 		WhenLeftDouble(p, flags);
 	}
@@ -652,7 +782,12 @@ void GridEz::MouseMove(Point p, dword flags)
 Image GridEz::CursorImage(Point p, dword)
 {
 	if(!HasCapture()) {
-		if(int col; colcanresize && (col = cached_data.map.AtRightBoundOfColumn(p.x)) != -1 &&
+		if(treecol >= 0 && IsTreeButton(GridToCell(p))) {
+			cached_data.resizing_rc = -1;
+			return Image::Hand();
+		}
+		const auto& map = CellMap();
+		if(int col; colcanresize && (col = map.AtRightBoundOfColumn(p.x)) != -1 &&
 		            IsColResizable(col)) {
 			if(IsFixedRightCol(col) && col < GetColCount() - 1)
 				cached_data.resizing_rc = col + 1;
@@ -661,7 +796,7 @@ Image GridEz::CursorImage(Point p, dword)
 			cached_data.is_row = false;
 		}
 		else if(int row;
-		        rowcanresize && (row = cached_data.map.AtBottomBoundOfRow(p.y)) != -1) {
+		        rowcanresize && (row = map.AtBottomBoundOfRow(p.y)) != -1) {
 			cached_data.resizing_rc = row;
 			cached_data.is_row = true;
 		}
@@ -675,14 +810,13 @@ Image GridEz::CursorImage(Point p, dword)
 
 void GridEz::GridToCell(Point p, GridEz::CellPoint& cp)
 {
-	cp.row = GetRowIndexAt(p.y);
-	cp.col = GetColumnIndexAt(p.x);
+	const auto& map = CellMap();
+	cp.row = map.GetRowIndexAt(p.y);
+	cp.col = map.GetColumnIndexAt(p.x);
 
 	if(cp.row != -1 && cp.col != -1) {
-		p = GridToFP(p);
-		Point tl(cached_data.map.col.start(cp.col), cached_data.map.row.start(cp.row));
-
-		cp.point = p - tl;
+		cp.point.x = map.col.GridToFullPicture(p.x) - map.Left(cp.col);
+		cp.point.y = map.row.GridToFullPicture(p.y) - map.Top(cp.row);
 	}
 
 	else
@@ -693,6 +827,28 @@ void GridEz::GridToCell(Point p, GridEz::CellPoint& cp)
 
 bool GridEz::Key(dword key, int flags)
 {
+	if(IsTreeRow(currow)) {
+		if(key == Upp::K_SPACE && HasChildren(currow)) {
+			Toggle(currow);
+			return true;
+		}
+		if(curcol < 0 || curcol == treecol) {
+			if(key == K_LEFT) {
+				if(IsOpen(currow))
+					Close(currow);
+				else if(int parent = GetParentRow(currow); parent >= 0)
+					SetCursor(parent).ScrollInto(parent);
+				return true;
+			}
+			if(key == K_RIGHT) {
+				if(IsOpen(currow))
+					return NextRow();
+				Open(currow);
+				return true;
+			}
+		}
+	}
+
 	switch(key) {
 
 	case K_DOWN:
@@ -776,34 +932,22 @@ static bool PrevRC(int rc_cnt, int fixedTop, int fixedBtm, int32& curRow, bool f
 	return set;
 }
 
-bool GridEz::NextRow()
+bool GridEz::MoveRow(int direction)
 {
-	if(NextRC(GetRowCount(), GetFixedTopRowCount(), GetFixedBottomRowCount(), currow,
-	          IsFixedRowWantCursor())) {
-	    ASSERT(cached_data.who == this);
-		scrolly.Set(cached_data.map.row.MakeVisible(currow));
-		Refresh();
-		return true;
+	const auto& axis = CellMap().row;
+	auto step = direction > 0 ? NextRC : PrevRC;
+	int32 row = currow;
+	while(step(GetCount(), fixedtoprows, fixedbtmrows, row, IsFixedRowWantCursor())) {
+		if(axis.width(row) > 0) {
+			currow = row;
+			scrolly.Set(axis.MakeVisible(currow));
+			Refresh();
+			return true;
+		}
 	}
 
 	BeepError();
-	return true; // do not allow arrow navigate to next Ctrl for now!
-
-	//	return false;
-}
-
-bool GridEz::PrevRow()
-{
-	if(PrevRC(GetRowCount(), GetFixedTopRowCount(), GetFixedBottomRowCount(), currow,
-	          IsFixedRowWantCursor())) {
-		scrolly.Set(cached_data.map.row.MakeVisible(currow));
-		Refresh();
-		return true;
-	}
-
-	BeepError();
-	return true; // disallow arrow navigate to previous Ctrl for now!
-	             //	return false;
+	return true; // Keep arrow navigation inside the grid.
 }
 
 bool GridEz::NextColumn()
@@ -813,7 +957,7 @@ bool GridEz::NextColumn()
 	if(NextRC(GetColCount(), GetFixedLeftColCount(), GetFixedRightColCount(), col,
 	          IsFixedColWantCursor())) {
 		curcol = (int16)col;
-		scrollx.Set(cached_data.map.col.MakeVisible(col));
+		scrollx.Set(CellMap().col.MakeVisible(col));
 		Refresh();
 		return true;
 	}
@@ -828,7 +972,7 @@ bool GridEz::PrevColumn()
 	if(PrevRC(GetColCount(), GetFixedLeftColCount(), GetFixedRightColCount(), col,
 	          IsFixedColWantCursor())) {
 		curcol = (int16)col;
-		scrollx.Set(cached_data.map.col.MakeVisible(col));
+		scrollx.Set(CellMap().col.MakeVisible(col));
 		Refresh();
 		return true;
 	}
@@ -836,82 +980,27 @@ bool GridEz::PrevColumn()
 	return false;
 }
 
-bool GridEz::PageUp()
+bool GridEz::MovePage(int direction)
 {
-	int ycursor;
-	//	int section;
-	int y;
-	int newscroll;
-	// for now, ignore the case when fixed rows will accept cursor.
-
-	if(cached_data.map.row.dimE == 0)
+	const auto& axis = CellMap().row;
+	if(axis.dimE <= 0)
 		return false;
 
-	if(currow == -1)
-		currow = cached_data.map.row.visibles[cached_data.map.row.visibles.GetCount() -
-		                                      GetFixedBottomRowCount() - 1];
+	if(currow < 0)
+		currow = axis.IndexOf(axis.dimA + (direction > 0 ? 0 : axis.dimE - 1));
 
-	ycursor = cached_data.map.Top(currow);
-
-	while(--currow >= GetFixedTopRowCount()) {
-		y = cached_data.map.Top(currow);
-
-		if(ycursor - y > cached_data.map.row.dimE) {
-			++currow;
+	auto edge = [&](int row) { return direction > 0 ? axis.end(row) : axis.start(row); };
+	int origin = edge(currow);
+	for(int i = currow + direction; i >= fixedtoprows && i < GetCount() - fixedbtmrows;
+	    i += direction) {
+		if(axis.width(i) == 0)
+			continue;
+		if(direction * (edge(i) - origin) > axis.dimE)
 			break;
-		}
+		currow = i;
 	}
-
-	if(currow < GetFixedTopRowCount())
-		++currow;
-
-	newscroll = cached_data.map.row.scroll + cached_data.map.Top(currow) - ycursor;
-
-	scrolly.Set(newscroll);
-
-	cached_data.map.row.scroll = newscroll;
-
+	scrolly.Set(axis.scroll + edge(currow) - origin);
 	Refresh();
-
-	return true;
-}
-
-bool GridEz::PageDown()
-{
-	int ycursor;
-	//	int section;
-	int y;
-	int newscroll;
-	// for now, ignore the case when fixed rows will accept cursor.
-
-	if(cached_data.map.row.dimE == 0)
-		return false;
-
-	if(currow == -1)
-		currow = cached_data.map.row.visibles[GetFixedTopRowCount()];
-
-	ycursor = cached_data.map.Bottom(currow);
-
-	while(++currow < GetRowCount() - GetFixedBottomRowCount()) {
-		y = cached_data.map.Bottom(currow);
-
-		if(y - ycursor > cached_data.map.row.dimE) {
-			--currow;
-			break;
-		}
-	}
-
-	if(currow >= GetRowCount() - GetFixedBottomRowCount())
-		--currow;
-
-	newscroll = cached_data.map.row.scroll + cached_data.map.Bottom(currow) - ycursor;
-
-	scrolly.Set(newscroll);
-
-	cached_data.map.row.scroll = newscroll;
-
-	Refresh();
-
 	return true;
 }
 
@@ -960,8 +1049,7 @@ void GridEz::DoColWidthNSbs(Size& sz)
 	}
 
 	if(ahs) {
-		for(const auto& row : rows)
-			tcy += RowHeight(row);
+		tcy = cached_data.map.TotalHeight();
 		DoAutoShowHideSbs(sz, tcx, tcy, fw);
 	}
 

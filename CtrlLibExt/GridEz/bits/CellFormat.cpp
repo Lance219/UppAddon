@@ -86,10 +86,24 @@ void CellPainter::Paint()
 	w.Clip(visible_rect);
 	w.DrawRect(visible_rect, Paper());
 	DrawBorders();
+	bool treecell = p && col == p->treecol && p->IsTreeRow(row);
+	if(treecell) {
+		Rect button = p->TreeButtonRect(row) + cellrect.TopLeft();
+		if(p->HasChildren(row)) {
+			Image image = p->IsOpen(row) ? CtrlImg::treeminus() : CtrlImg::treeplus();
+			Point pos = button.CenterPoint() - image.GetSize() / 2;
+			w.DrawImage(pos.x, pos.y, image);
+		}
+		r.left += button.right - cellrect.left;
+	}
 	r.left += PaddingLeft(),	r.right  -= PaddingRight(),
 	r.top  += PaddingTop() ,	r.bottom -= PaddingBottom();
-	if(r.left >= r.right || r.top >= r.bottom)
+	if(r.IsEmpty()) {
+		if(ctrl)
+			ctrl->SetRect(0, 0, 0, 0);
+		w.End();
 		return;
+	}
 
 	if(ctrl != nullptr) {
 		//ctr.SetRect(di.cellrect-Point(1000,1000));
@@ -128,6 +142,8 @@ void CellPainter::Paint()
 			y += r.Height() - sz.cy;
 			break;
 		}
+		if(treecell)
+			w.IntersectClip(r);
 		Upp::DrawSmartText(w, x, y, r.GetWidth(), text, Font(), Ink());
 	}
 

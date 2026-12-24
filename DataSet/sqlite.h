@@ -11,6 +11,7 @@ class Connection
 {
 
 	public:
+		~Connection (){ if(_db) sqlite3_close(_db); }
 		Connection ( const Connection& )=delete;
 		Connection() : _db ( nullptr ) {}
 
@@ -40,7 +41,6 @@ class Connection
 		
 		const char * ErrorMessage() const;
 
-		~Connection (){ if(_db) sqlite3_close(_db); }
 
 		void BeginTrans();
 		void CommitTrans();

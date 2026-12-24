@@ -111,6 +111,19 @@ public:
 	GridEz& JoinCells(int startcol, int startrow, int countcol, int countrow);
 	GridEz& UnjoinCells(int col, int row);
 
+	// Rows are in preorder. A branch ends at the next row of equal or lower level.
+	// Fixed rows stay outside the tree. Use TreeColumn(-1) to return to a flat grid.
+	GridEz& TreeColumn(int col = 0);
+	int GetTreeColumn() const { return treecol; }
+	bool HasChildren(int row) const;
+	int GetParentRow(int row) const;
+	using Ctrl::IsOpen;
+	using Ctrl::Close;
+	bool IsOpen(int row) const;
+	GridEz& Open(int row, bool open = true);
+	GridEz& Close(int row) { return Open(row, false); }
+	GridEz& Toggle(int row) { return Open(row, !IsOpen(row)); }
+
 	GridEz& FitColumns(bool fit = true)
 	{
 		fitcolumns = fit;
@@ -173,11 +186,10 @@ public:
 
 	int GetColCount() const { return cols.size(); }
 
-	int GetRowHeight(int row_index)
+	int GetRowHeight(int row_index) const
 	{
 		ASSERT(row_index >= 0 && row_index < rows.GetCount());
-		return rows[row_index].Height() == DEFAULT_ROW_HEIGHT ? defaultrowheight
-		                                                      : rows[row_index].Height();
+		return RowHeight(rows[row_index]);
 	}
 
 	int GetColWidth(int col_index)
@@ -278,24 +290,22 @@ public:
 		return q;
 	}
 
-	int GetColumnIndexAt(int x) const { return cached_data.map.GetColumnIndexAt(x); }
+	int GetColumnIndexAt(int x) const { return CellMap().GetColumnIndexAt(x); }
 
-	int GetRowIndexAt(int y) const { return cached_data.map.GetRowIndexAt(y); }
+	int GetRowIndexAt(int y) const { return CellMap().GetRowIndexAt(y); }
 
-	int GridToFPx(int x) const { return cached_data.map.col.GridToFullPicture(x); }
+	int GridToFPx(int x) const { return CellMap().col.GridToFullPicture(x); }
 
-	int GridToFPy(int y) const { return cached_data.map.row.GridToFullPicture(y); }
+	int GridToFPy(int y) const { return CellMap().row.GridToFullPicture(y); }
 
 	Point GridToFP(Point p) const { return {GridToFPx(p.x), GridToFPy(p.y)}; }
 
-	GridEz& ScrollInto(int row)
-	{
-		cached_data.map.row.MakeVisible(row);
-		return *this;
-	}
+	GridEz& ScrollInto(int row);
 
 	int GetTotalCy() const
 	{
+		if(!GetCount())
+			return 0;
 		const_cast<GridEz*>(this)->CheckUpdateCache();
 
 		ASSERT(cached_data.who == this && cached_data.map.row.ends.GetCount() == GetCount());
@@ -315,13 +325,7 @@ public:
 
 	int GetCurRowNo() const { return currow; }
 
-	GridEz& SetCursor(int row)
-	{
-		if(row > 0 && row < GetRowCount())
-			currow = row;
-
-		return *this;
-	}
+	GridEz& SetCursor(int row);
 
 	bool IsCursor() const { return currow >= 0; }
 
@@ -336,6 +340,16 @@ public:
 	CELL_FORMAT_ITEMS(format)
 
 private:
+	friend struct CellPainter;
+	int treecol = -1;
+	Vector<Upp::Ptr<Ctrl>> cellctrls;
+	const CAManager& CellMap() const;
+	void TreeChanged();
+	bool IsTreeRow(int row) const;
+	Rect TreeButtonRect(int row) const;
+	bool IsTreeButton(const CellPoint& cp) const;
+	int VisibleAncestor(int row) const;
+
 	void AddRowHelper(Vector<Cell>& vc) {}
 
 	template <typename T, typename... Types>
@@ -390,12 +404,14 @@ protected:
 	void DoRowAccumulator();
 	void PreparePainter();
 	void ConstructJoinedMatrix();
-	bool NextRow();
-	bool PrevRow();
+	bool MoveRow(int direction);
+	bool NextRow() { return MoveRow(1); }
+	bool PrevRow() { return MoveRow(-1); }
 	bool NextColumn();
 	bool PrevColumn();
-	bool PageUp();
-	bool PageDown();
+	bool MovePage(int direction);
+	bool PageUp() { return MovePage(-1); }
+	bool PageDown() { return MovePage(1); }
 	void DoAutoShowHideSbs(Size& sz, int cx, int cy, bool fitwidth);
 	void DoColWidthNSbs(Size& sz);
 
@@ -474,10 +490,7 @@ template <typename... Types>
 GridEz::Row& GridEz::AddHeightedRow(int height, Types&&... args)
 {
 	if constexpr(sizeof...(args) == 0) {
-		ASSERT(height >= DEFAULT_ROW_HEIGHT);
-		Row& r = rows.Add();
-		lz::AsInt(r) = height == DEFAULT_ROW_HEIGHT ? 0 : (height << 2) + 1;
-		return r;
+		return InsertRow(GetCount(), height);
 	}
 	else {
 		Row& r = rows.Add();
@@ -496,6 +509,9 @@ inline GridEz& GridEz::Remove(int r)
 {
 	// todo: update joined cells information
 	rows.Remove(r);
+	if(currow >= r)
+		currow = currow == r ? -1 : currow - 1;
+	Refresh();
 	return *this;
 }
 
