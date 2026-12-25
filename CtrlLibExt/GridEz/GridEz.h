@@ -87,7 +87,42 @@ public:
 		                         std::forward<Types>(args)...);
 	}
 
-	bool IsColResizable(int col_index) const { return cols[col_index].IsResizable(); }
+	bool IsColResizable(int col_index) const
+	{
+		return colcanresize && col_index >= 0 && col_index < cols.GetCount() &&
+		       cols[col_index].IsResizable();
+	}
+	GridEz& SetColResizable(int col_index, bool b = true)
+	{
+		cols[col_index].SetResizable(b);
+		return *this;
+	}
+	bool IsRowResizable(int row_index) const
+	{
+		return rowcanresize && row_index >= 0 && row_index < rows.GetCount() &&
+		       rows[row_index].IsResizable();
+	}
+	GridEz& SetRowResizable(int row_index, bool b = true)
+	{
+		rows[row_index].SetResizable(b);
+		return *this;
+	}
+
+	GridEz& ResizingCols(bool b = true)
+	{
+		colcanresize = b;
+		return *this;
+	}
+	GridEz& NoResizingCols() { return ResizingCols(false); }
+	bool IsResizingCols() const { return colcanresize; }
+
+	GridEz& ResizingRows(bool b = true)
+	{
+		rowcanresize = b;
+		return *this;
+	}
+	GridEz& NoResizingRows() { return ResizingRows(false); }
+	bool IsResizingRows() const { return rowcanresize; }
 
 	GridEz& Remove(int row_index);
 

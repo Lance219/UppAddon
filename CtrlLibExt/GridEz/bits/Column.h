@@ -65,6 +65,8 @@ public:
 	
 	bool	IsResizable()const			{ return canresize;				}
 	Column& SetResizable(bool b=true)	{ canresize = b; return *this;	}
+	Column& Resizable(bool b=true)		{ return SetResizable(b);		}
+	Column& NoResizable()				{ return SetResizable(false);	}
 	
 
 	Column& DataColumn ( int fieldno )

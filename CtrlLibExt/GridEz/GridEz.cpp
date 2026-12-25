@@ -974,16 +974,17 @@ Image GridEz::CursorImage(Point p, dword)
 			return Image::Hand();
 		}
 		const auto& map = CellMap();
-		if(int col; colcanresize && (col = map.AtRightBoundOfColumn(p.x)) != -1 &&
-		            IsColResizable(col)) {
-			if(IsFixedRightCol(col) && col < GetColCount() - 1)
-				cached_data.resizing_rc = col + 1;
-			else
-				cached_data.resizing_rc = col;
+		int col = colcanresize ? map.AtRightBoundOfColumn(p.x) : -1;
+		if(col != -1) {
+			int target = IsFixedRightCol(col) && col < GetColCount() - 1 ? col + 1 : col;
+			col = IsColResizable(target) ? target : -1;
+		}
+		if(col != -1) {
+			cached_data.resizing_rc = col;
 			cached_data.is_row = false;
 		}
-		else if(int row;
-		        rowcanresize && (row = map.AtBottomBoundOfRow(p.y)) != -1) {
+		else if(int row = rowcanresize ? map.AtBottomBoundOfRow(p.y) : -1;
+		        row != -1 && IsRowResizable(row)) {
 			cached_data.resizing_rc = row;
 			cached_data.is_row = true;
 		}

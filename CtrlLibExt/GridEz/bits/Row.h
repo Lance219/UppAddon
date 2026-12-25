@@ -47,6 +47,7 @@ struct Row : public Moveable<Row> {
 
 		bool hasctrl : 1 = false;
 		bool closed : 1 = false;
+		bool noresize : 1 = false;
 
 		byte data_type : 3 = DT_NODATA; // how the row's CellData values are stored
 
@@ -106,6 +107,18 @@ public:
 		}
 		return *this;
 	}
+
+	bool IsResizable() const { return !HasRowData() || !info->noresize; }
+	Row& SetResizable(bool b = true)
+	{
+		if(b != IsResizable()) {
+			AllocRowFormat();
+			info->noresize = !b;
+		}
+		return *this;
+	}
+	Row& Resizable(bool b = true) { return SetResizable(b); }
+	Row& NoResizable() { return SetResizable(false); }
 
 //	Row& Bold(tribool v);
 	Cell& At(int col)

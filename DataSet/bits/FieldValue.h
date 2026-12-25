@@ -36,7 +36,8 @@ public:
 	{
 		auto srcid = Type2Id<lz::TrimIntegral<T>>::id;
 		
-		if constexpr (std::is_assignable_v<T, T> || std::is_trivial_v<T>)
+		if constexpr (std::is_assignable_v<T, T> ||
+			(std::is_trivially_default_constructible_v<T> && std::is_trivially_copyable_v<T>) )
 		{
 			if( fldDef->tid == srcid )[[likely]]
 			{
