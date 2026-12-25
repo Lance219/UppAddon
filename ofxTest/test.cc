@@ -173,4 +173,44 @@ NEWFILEUID:NONE
 	EXPECT_EQ(info.stmt_hdr()("LEDGERBALDTASOF").Get<Time>(),Time(2024,10,12,6,59,58));
 }
 
+TEST(ParserTest, ParseTan1880File)
+{
+	const char* path = "/home/lance/TestData/tan1880.ofx";
+	if(!Upp::FileExists(path))
+		GTEST_SKIP();
+	Parser p;
+	Parser::Info info;
+	bool ok = p.Parse(path, info);
+	if(info.HasError()) {
+		auto& et = info.error_table();
+		for(et.First(); !et.Eof(); et.Next())
+			Upp::Cout() << "OFX ERROR: " << et(0).Get<String>() << "\n";
+	}
+	EXPECT_TRUE(ok);
+	EXPECT_FALSE(info.HasError());
+	EXPECT_EQ(info.stmt_hdr().RecordCount(), 1);
+	auto& hdr = info.stmt_hdr();
+	hdr.First();
+	EXPECT_EQ(TrimBoth(hdr("ACCTID").Get<String>()), "4xxxxxx80");
+	EXPECT_EQ(TrimBoth(hdr("CURDEF").Get<String>()), "CAD");
+	EXPECT_DOUBLE_EQ(hdr("LEDGERBALAMT").Get<double>(), 19.85);
+	EXPECT_DOUBLE_EQ(hdr("AVAILBALAMT").Get<double>(), 196.85);
+	auto& trn = info.stmt_trans();
+	EXPECT_EQ(trn.RecordCount(), 10);
+	int count = 0;
+	for(trn.First(); !trn.Eof(); trn.Next()) {
+		String fitid = TrimBoth(trn("FITID").Get<String>());
+		Time dt = trn("DTPOSTED").Get<Time>();
+		double amt = trn("TRNAMT").Get<double>();
+		String name = TrimBoth(trn("NAME").Get<String>());
+		String memo = TrimBoth(trn("MEMO").Get<String>());
+		String trntype = TrimBoth(trn("TRNTYPE").Get<String>());
+		Upp::Cout() << count << ": " << trntype << " | " << dt
+		            << " | " << amt << " | " << fitid << " | " << name
+		            << " | " << memo << "\n";
+		++count;
+	}
+	EXPECT_EQ(count, 10);
+}
+
 }

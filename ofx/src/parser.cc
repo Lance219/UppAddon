@@ -149,7 +149,7 @@ bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
 		{
 			r("LEDGERBALDTASOF") = ReadOneLineValue(in).c_str();
 		}
-		
+		SkipToTag(in, "LEDGERBAL", true);
 	}
 	_.Log("5");
 	if(ReadTag(in, info, "AVAILBAL") && ReadTag(in, info, "BALAMT") )
@@ -157,8 +157,9 @@ bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
 		r("AVAILBALAMT") = ReadOneLineValue(in).c_str();
 		if( ReadTag(in, info, "DTASOF") )
 		{
-			r("AVAILDTASOF") = ReadOneLineValue(in).c_str();
+			r("AVAILBALDTASOF") = ReadOneLineValue(in).c_str();
 		}
+		SkipToTag(in, "AVAILBAL", true);
 	}
 	// DO WE WANT TO VALIDATE THE INPUT?
 	_.Log("6");
@@ -221,11 +222,17 @@ bool Parser::ReadBANKTRANLIST(Input& in, Info& info)
 bool Parser::ReadSTMTTRN(Input& in, Info& info)
 {
 	int tag;
-	Enter _(false);;
+	Enter _(false);
 	auto& r = info.stmt_trans().Append();
 	_.DumP(IndexOfCloseTag("STMTTRN"));
-	while( (tag = ReadTag(in, info))!=-1)
+	while(in.skip_spaces() == '<')
 	{
+		tag = ReadTag(in, info);
+		if(tag == -1) {
+			// Skip value of unknown/unsupported tag (e.g. <CHECKNUM>, <REFNUM>, <SIC>)
+			ReadValue(in, false);
+			continue;
+		}
 		if(tag>=0)
 			_.Log("{}", tags[tag]);
 		else
