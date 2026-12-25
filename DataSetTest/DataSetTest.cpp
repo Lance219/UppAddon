@@ -1,5 +1,6 @@
 #include <Core/Core.h>
 #include <DataSet/DataSet.h>
+#include <DataSet/sqlite.h>
 #include <plugin/gtest/gtest.h>
 #include "DataSetTest.h"
 
@@ -112,7 +113,7 @@ bool compare_record(const RecordSet::Record& lhs, const RecordSet::Record& rhs)
 	const auto l=lhs["name"];
 	const auto r=rhs["name"];
 	if(l.IsNull() && r.IsNull())
-		return (&l)<(&r);
+		return false;
 	else if(l.IsNull())
 		return true;
 	else if(r.IsNull())
@@ -141,5 +142,95 @@ void Dump(RecordSet& rset)
 			 << r["birthday"].Get<Time>();
 			LOG(s);
 		}
+	}
+}
+
+TEST(RecordSet, SortByNameAndEraseMultipleRows)
+{
+	RecordSet r;
+	r.AddField<String>("group").AddField<int>("id").PhysicalLayout();
+	r.Reserve(12);
+	for(int i = 0; i < 10; ++i) {
+		r.Append();
+		r(0).Set(i % 2 ? "odd group with long text" : "even group with long text");
+		r(1).Set(i);
+	}
+	r.Sort("group, -id");
+	int expected[] = {8, 6, 4, 2, 0, 9, 7, 5, 3, 1};
+	for(int i = 0; i < 10; ++i)
+		EXPECT_EQ(r(i, 1).Get<int>(), expected[i]);
+	EXPECT_THROW(r.Sort("bad"), std::invalid_argument);
+	r.Erase(Upp::Vector<int>{8, 0, 0, 2, -1, 10});
+	ASSERT_EQ(r.RecordCount(), 7);
+	int remaining[] = {6, 2, 0, 9, 7, 5, 1};
+	for(int i = 0; i < 7; ++i)
+		EXPECT_EQ(r(i, 1).Get<int>(), remaining[i]);
+	r.EraseAll();
+	EXPECT_TRUE(r.Eof());
+	r.Append();
+	EXPECT_TRUE(r(0).IsNull());
+	r(0).Set("new");
+	EXPECT_EQ(r(0).Get<String>(), "new");
+	EXPECT_THROW(r(1, 0), std::out_of_range);
+	EXPECT_THROW(r[1], std::out_of_range);
+	EXPECT_THROW(r[0]["absent"], std::out_of_range);
+	DataSet ds;
+	EXPECT_THROW(ds["absent"], std::out_of_range);
+}
+
+TEST(RecordSet, AllBitFields)
+{
+	RecordSet r;
+	r.AddField<bit>("flag").PhysicalLayout();
+	r.Append();
+	r(0).SetBit(true);
+	r.Append();
+	r(0).SetBit(false);
+	r.Append();
+	r.Sort("flag");
+	EXPECT_TRUE(r(0, 0).IsNull());
+	EXPECT_FALSE(r(1, 0).Get<bit>());
+	EXPECT_TRUE(r(2, 0).Get<bit>());
+}
+
+TEST(RecordSet, SqliteValuesSurviveFinalizeAndReserve)
+{
+	lz::sqlite::Connection db(":memory:");
+	db.ExecSQL("CREATE TABLE items (id INTEGER, cost REAL, data BLOB, descr TEXT)");
+	db.ExecSQL("INSERT INTO items VALUES(5000000000, -4.125, X'0100FF', 'text'),(2, NULL, X'', NULL)");
+	RecordSet r = db.Open("SELECT * FROM items ORDER BY id DESC");
+	r.Reserve(100);
+	ASSERT_EQ(r.RecordCount(), 2);
+	EXPECT_EQ(r(0,0).Get<int64>(), 5000000000LL);
+	EXPECT_DOUBLE_EQ(r(0,1).Get<double>(), -4.125);
+	Blob copy = r(0,2).Get<Blob>();
+	ASSERT_EQ(copy.Length(), 3u);
+	EXPECT_EQ(memcmp(copy.Bytes(), "\x01\x00\xff", 3), 0);
+	EXPECT_EQ(r(0,3).Get<String>(), "text");
+	EXPECT_TRUE(r(1,1).IsNull());
+	EXPECT_FALSE(r(1,2).IsNull());
+	EXPECT_EQ(r(1,2).Get<Blob>().Length(), 0u);
+	EXPECT_TRUE(r(1,3).IsNull());
+	EXPECT_THROW(db.Open("SELECT * FROM absent"), Upp::Exc);
+}
+
+TEST(RecordSet, IteratorIndexAndLongSort)
+{
+	RecordSet r;
+	EXPECT_EQ(r.End() - r.Begin(), 0);
+	r.AddField<int>("id").AddField<String>("label").PhysicalLayout();
+	for(int i = 0; i < 257; ++i) {
+		int id = i * 31 % 257;
+		r.Append();
+		r(0).Set(id);
+		r(1).Set(Upp::AsString(id));
+	}
+	auto first = r.begin();
+	EXPECT_EQ(first[ptrdiff_t(2)][0].Get<int>(), 62);
+	EXPECT_EQ(first, r.begin());
+	r.Sort("id");
+	for(int i = 0; i < r.RecordCount(); ++i) {
+		EXPECT_EQ(r(i, 0).Get<int>(), i);
+		EXPECT_EQ(r(i, 1).Get<String>(), Upp::AsString(i));
 	}
 }

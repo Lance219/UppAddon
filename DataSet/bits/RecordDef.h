@@ -28,16 +28,22 @@ class RecordDef
 			return recordSize;
 		}
 
-		RecordDef& operator= ( const RecordDef& rhs )
+		RecordDef& operator=(const RecordDef& rhs)
 		{
-			this->~RecordDef();
-			return *new ( this ) RecordDef ( rhs );
+			if(this != &rhs)
+				*this = RecordDef(rhs);
+			return *this;
 		}
 
-		RecordDef& operator= ( RecordDef && rhs )
+		RecordDef& operator=(RecordDef&& rhs)
 		{
-			this->~RecordDef();
-			return *new ( this ) RecordDef ( std::move ( rhs ) );
+			if(this != &rhs) {
+				fields = pick(rhs.fields);
+				rhs.fields.Clear();
+				recordSize = rhs.recordSize;
+				rhs.recordSize = 0;
+			}
+			return *this;
 		}
 
 		RecordDef& AppendRecordDef ( const RecordDef& rhs );
@@ -80,7 +86,7 @@ class RecordDef
 
 	private:
 		Array<FieldDef> fields;
-		int		  recordSize;
+		int		  recordSize = 0;
 
 		//RecordDef(const RecordDef& rhs);
 		// no out-of-bound check

@@ -145,7 +145,7 @@ struct CtrlHack : public Pte<CtrlHack>
 		c.Shutdown();
 		f.SetOwned();
 		e.SetOwned ( false );
-		static_assert( sizeof(c) == sizeof(Ctrl) );
+		static_assert(sizeof(c) == sizeof(CtrlHack));
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
 		static_assert (

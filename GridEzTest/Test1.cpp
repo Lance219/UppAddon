@@ -144,7 +144,7 @@ TEST(CellFormatTest, Compose)
 	using namespace lz;
 	CellFormat c(nullptr), col(nullptr), row(nullptr), grid;
 
-	CellFormat rhs = grid.DefaultCellFormat();
+	grid.DefaultCellFormat();
 	c.Compose(row, col, grid);
 	
 	EXPECT_TRUE(c == c.DefaultCellFormat());

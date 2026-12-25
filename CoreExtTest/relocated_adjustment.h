@@ -12,7 +12,7 @@ struct VectorConstructNValueD {
     void DoPostRelocationAdjustment() noexcept
     {
     }
-    double d;
+    double d = 0;
 
     static int i;
 };
@@ -32,7 +32,7 @@ class RelocAdjustSimple {
     };
 
     Node* node;
-    char buff[1024];
+    char buff[1024] = {};
 
 public:
     RelocAdjustSimple() noexcept
@@ -65,7 +65,7 @@ public:
     void AddNode()
     {
         if (!node)
-            node = new Node { this };
+            node = new Node { this, {} };
     }
 
     void DoPostRelocationAdjustment() noexcept

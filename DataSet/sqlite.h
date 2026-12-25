@@ -25,8 +25,10 @@ class Connection
 
 		Connection& operator = ( Connection&& con)noexcept
 		{
-			this->~Connection();
-			new(this)Connection(std::move(con));
+			if(this != &con) {
+				this->~Connection();
+				new(this)Connection(std::move(con));
+			}
 			return *this;
 		}
 

@@ -1,6 +1,6 @@
 uses
 	CtrlLib,
-	PopEz;
+	CtrlLibExt;
 
 file
 	test.lay,

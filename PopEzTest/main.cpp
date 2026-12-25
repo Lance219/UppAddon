@@ -1,8 +1,10 @@
 #include <CtrlLib/CtrlLib.h>
 
-#include <PopEz/PopEz.h>
+#include <CtrlLibExt/CtrlLibExt.h>
+#include <CtrlLibExt/PopEz/PopEz.h>
 
 using namespace Upp;
+using lz::EditEz;
 
 #define LAYOUTFILE <PopEzTest/test.lay>
 #include <CtrlCore/lay.h>

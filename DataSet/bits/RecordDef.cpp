@@ -31,25 +31,26 @@ static int cmppfield ( const void* f1, const void * f2 )
 {
 	FieldDef& a = **reinterpret_cast<FieldDef * const*> ( f1 );
 	FieldDef& b = **reinterpret_cast<FieldDef * const*> ( f2 );
-	return int ( b.GetFieldSize() - a.GetFieldSize() );
+	return int(b.GetFieldSize()) - int(a.GetFieldSize());
 }
 
 
 RecordDef& RecordDef::PhysicalLayout()
 {
 	Vector<void *> precdef;
-	Vector<void *> freebits;
+	Vector<int> freebits;
 
 	for ( int i = 0; i < fields.GetCount();++i )
 		precdef.Add ( &fields[i] );
 
-	qsort ( &precdef[0], precdef.GetCount(), sizeof ( void* ), cmppfield );
+	if(precdef.GetCount() > 1)
+		qsort(&precdef[0], precdef.GetCount(), sizeof(void*), cmppfield);
 
 	int start = 0, i = 0; //fields.size();
 
 	FieldDef* f;
 
-	int max_align = 0;
+	int max_align = 1;
 
 	for ( ; i < precdef.GetCount() && ( f = ( FieldDef* ) precdef[i] )->tid != FT_BIT; ++i )
 	{
@@ -63,8 +64,8 @@ RecordDef& RecordDef::PhysicalLayout()
 
 		int padding = ( align - start % align ) % align;
 
-		for ( lz::ptrint j = 0; j < padding*8; ++j )
-			freebits.Add ( ( void* ) ( start + j ) );
+		for(int j = 0; j < padding * 8; ++j)
+			freebits.Add(start * 8 + j);
 
 		start += padding;
 
@@ -86,7 +87,7 @@ RecordDef& RecordDef::PhysicalLayout()
 		if ( f->IsNullable() )
 		{
 			if ( j < freebits.GetCount() )
-				f->nullbit = j++;
+				f->nullbit = freebits[j++];
 			else
 				f->nullbit = start++;
 		}
@@ -94,16 +95,16 @@ RecordDef& RecordDef::PhysicalLayout()
 		if ( f->tid == FT_BIT )
 		{
 			if ( j < freebits.GetCount() )
-				f->start = j++;
+				f->start = freebits[j++];
 			else
 				f->start = start++;
 		}
 
 	}
 
-	recordSize = max_align == 0 ? 0 :
-
-				 ( ( start - 1 ) / 8 + max_align ) / max_align * max_align; // align to 4 bytes. Should it be 8 bytes on 64bit machine??
+	// An all-bit record still needs storage, even without a byte-aligned field.
+	int bytes = (start + 7) / 8;
+	recordSize = (bytes + max_align - 1) / max_align * max_align;
 
 	return *this;
 }

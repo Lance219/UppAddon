@@ -41,21 +41,21 @@ struct Row : public Moveable<Row> {
 		static RowData* NewFrom(int64 dataid, int height);
 		static size_t ActualSize(bool data_external, bool rowfmt, bool cellfmt);
 
-		bool hasrowfmt : 1; // has row-level CellFormat?
+		bool hasrowfmt : 1 = false; // has row-level CellFormat?
 
-		bool modified : 1;
+		bool modified : 1 = false;
 
-		bool hasctrl : 1;
+		bool hasctrl : 1 = false;
 		bool closed : 1 = false;
 
-		byte data_type : 3; // how the row's CellData values are stored
+		byte data_type : 3 = DT_NODATA; // how the row's CellData values are stored
 
-		uint16 data_cnt;
-		uint16 max_col_no;
-		int16 height;
+		uint16 data_cnt = 0;
+		uint16 max_col_no = 0;
+		int height = DEFAULT_ROW_HEIGHT;
 		uint16 level = 0;
 		// union{
-		int64 datarowid;
+		int64 datarowid = -1;
 		Vector<Cell> cells;
 		// CellData * data;
 		// };
@@ -67,50 +67,18 @@ struct Row : public Moveable<Row> {
 	String ToString() const
 	{
 		String s;
-
-		if(!info)
-			s << "No data, default height";
-
-		switch(PtrType()) {
-
-		case 1: // not a pointer
-		{
-			int64 id;
-			int h;
-			GetCombinedDataIdNHeight(id, h);
-			s << "InTheRowExternal Data(id:" << id << ",row height:" << h;
-		}
-
-			return s;
-
-		case 2:
-			s << "PtrType=2,?";
-			return s;
-
-		case 3:
-			s << "PtrType=3, Ctrl";
-			return s;
-		}
-
-		switch(info->data_type) {
-
-		case GridEz::DT_LOCAL: {
-			String s;
-
-			for(auto& i : info->cells)
-				s << i.GetDataPChar() << ' ';
-
-			return s;
-		}
-		}
-
-		return "TO be implemented";
+		if(DataStorage() == DT_EXTERNAL)
+			return s << "External row " << RowDataId() << ", height " << Height();
+		if(DataStorage() == DT_NODATA)
+			return s << "Empty row, height " << Height();
+		for(const auto& cell : info->cells)
+			s << cell.GetDataString() << ' ';
+		return s;
 	}
 
 private:
 	RowData* info;
 
-	int PtrType() const { return lz::AsInt(info) & 3; }
 
 	void AllocRowFormat();
 	bool HasRowData() const { return info != nullptr && lz::AsInt(info) % 4 == 0; }
@@ -160,7 +128,7 @@ public:
 
 	const Cell& GetCell(int col) const
 	{
-		if(info && (lz::AsInt(info) & 3) == 0 && col < info->cells.GetCount()) {
+		if(info && (lz::AsInt(info) & 3) == 0 && col >= 0 && col < info->cells.GetCount()) {
 			return info->cells[col];
 		}
 
@@ -187,7 +155,7 @@ public:
 //		return const_cast<const CellFormat*>(const_cast<Row&>(*this).GetRowFormat());
 //	}
 
-	const CellFormat& GetFormat(int col) const
+	const CellFormat& GetFormat(int) const
 	{
 		return HasRowData() ? info->rowfmt : lz::CellFormat::NullCellFormat();
 	}

@@ -392,7 +392,7 @@ struct CellPainter: public CellFormat
 	int col;
 	int row;
 	
-	CellPainter(Draw& w, GridEz* p):CellFormat(nullptr), w(w), p(p)
+	CellPainter(Draw& w, GridEz* p):CellFormat(nullptr), p(p), w(w)
 	{
 		Clear();
 	}

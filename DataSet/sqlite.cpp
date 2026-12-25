@@ -1,4 +1,5 @@
 #include "sqlite.h"
+#include <memory>
 #include <Core/Core.h>
 
 using namespace Upp;
@@ -16,19 +17,16 @@ Connection::Connection ( const char * file )
 			err=sqlite3_errmsg(_db);
 			sqlite3_close(_db);
 		}
-		throw err;
+		throw Exc(err);
 	}
 }
 
-static int callback(void *, int argc, char **argv, char **azColName){
-    return 1;// we don't process any ROW for ExecSQL
-}
 int Connection::ExecSQL ( const char * sql )const
 {
 	char * errMsg;
 	if(!_db)
 		return 0;
-	if( SQLITE_OK != sqlite3_exec(_db,sql,callback,nullptr,&errMsg) )
+	if( SQLITE_OK != sqlite3_exec(_db,sql,nullptr,nullptr,&errMsg) )
 	{
 		Exc e(errMsg);
 		sqlite3_free(errMsg);
@@ -39,7 +37,7 @@ int Connection::ExecSQL ( const char * sql )const
 
 RecordSet Connection::Open ( const char *sql )const
 {
-	sqlite3_stmt *stmt;
+	sqlite3_stmt *stmt = nullptr;
 	RecordSet r;
 	int code;
 	
@@ -54,6 +52,9 @@ RecordSet Connection::Open ( const char *sql )const
 			sqlite3_finalize(stmt);
 		throw Upp::Exc("Error running sqlite::Connection::Open()");
 	}
+	std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+	if(!stmt)
+		return r;
 	bool inited=false;
 	while ( (code = sqlite3_step(stmt)) == SQLITE_ROW ) {
 		int num_cols = sqlite3_column_count(stmt);
@@ -70,7 +71,7 @@ RecordSet Connection::Open ( const char *sql )const
 					break;
 					
 				case SQLITE_INTEGER:
-					tid = FT_INT8;
+					tid = FT_INT64;
 					break;
 					
 				case SQLITE_FLOAT:
@@ -87,24 +88,32 @@ RecordSet Connection::Open ( const char *sql )const
 				}
 				r.AddField(sqlite3_column_name(stmt,i),tid);
 			}
-			const_cast<RecordDef&>(r.GetRecordDef()).PhysicalLayout();
+			r.PhysicalLayout();
 			inited = true;
 		}
 
 		r.Append();
 		for (int i = 0; i < num_cols; i++)
 		{
-			const char *p=(const char*)sqlite3_column_text(stmt,i);
-			if(p==nullptr)
-				r(i).SetNull();
-			else
-				r(i).Set(p);
+			if(sqlite3_column_type(stmt, i) == SQLITE_NULL)
+				continue;
+			switch(r.GetRecordDef().GetFieldDef(i).GetFieldType()) {
+			case FT_INT64: r(i).Set(int64(sqlite3_column_int64(stmt, i))); break;
+			case FT_DOUBLE: r(i).Set(sqlite3_column_double(stmt, i)); break;
+			case FT_BLOB:
+				r(i).Set(Blob(sqlite3_column_blob(stmt, i), sqlite3_column_bytes(stmt, i)));
+				break;
+			default:
+				r(i).Set(String(reinterpret_cast<const char*>(sqlite3_column_text(stmt, i)),
+				                sqlite3_column_bytes(stmt, i)));
+				break;
+			}
 		}
 	}
-
-	sqlite3_finalize(stmt);
-
-	return pick(r);
+	if(code != SQLITE_DONE)
+		throw Exc(sqlite3_errmsg(_db));
+	r.First();
+	return r;
 }
 
 bool Connection::TableExists ( const char * tblname )

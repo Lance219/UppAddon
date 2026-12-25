@@ -48,7 +48,7 @@ public:
 	auto& Enable(){ show = true; return *this; }
 private:
 	std::source_location loc;
-	int depth;
+	int depth = 0;
 	bool show;
 public:
 };

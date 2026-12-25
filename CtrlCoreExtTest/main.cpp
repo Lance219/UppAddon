@@ -1,5 +1,5 @@
-#include <CtrlCoreExt/CtrlCoreExt.h>
 #include <plugin/gtest/gtest.h>
+#include <CtrlCoreExt/CtrlCoreExt.h>
 
 
 TEST_APP_MAIN {

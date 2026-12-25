@@ -6,15 +6,6 @@
 
 using namespace Upp;
 
-void RawCopy ( void * dest, const auto* src )
-{
-#pragma CLANG diagnostic push
-#pragma CLANG diagnostic ignored "-Wdynamic-class-memaccess"
-	memcpy ( dest, src, sizeof ( decltype ( *src ) ) );
-#pragma CLANG diagnostic pop
-
-}
-
 TEST ( CtrlHackTest, SizeLayoutFine )
 {
 	/* Note, the definition of class Ctrl in Upp are
@@ -58,12 +49,23 @@ TEST ( CtrlHackTest, OwnedFlag )
 	EXPECT_FALSE ( lz::IsOwned ( c ) );
 }
 
-TEST ( CtrlHackTest, ReclaimPaddingSpace )
+TEST ( CtrlHackTest, IndependentControlFlags )
 {
 #ifdef CPU_64
 	Ctrl c;
-	lz::SetReserved( c, 0x12345678);
-	EXPECT_EQ ( 0x12345678, lz::GetReserved(c) );
+	lz::MarkAsOwned(c, true);
+	lz::SetMatched(c, true);
+	lz::SetPaintAsFocused(c, false);
+	EXPECT_TRUE(lz::GetMatched(c));
+	EXPECT_TRUE(lz::IsOwned(c));
+	EXPECT_FALSE(lz::IsPaintAsFocused(c));
+	lz::SetMatched(c, false);
+	lz::SetPaintAsFocused(c, true);
+	EXPECT_FALSE(lz::GetMatched(c));
+	EXPECT_TRUE(lz::IsOwned(c));
+	EXPECT_TRUE(lz::IsPaintAsFocused(c));
+	lz::MarkAsOwned(c, false);
+	lz::SetPaintAsFocused(c, false);
 #endif
 }
 

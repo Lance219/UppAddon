@@ -1,6 +1,6 @@
 #include "test.h"
 
-namespace lz{
+namespace lz::ofx {
 
 TEST(ParserTest, TagsAndKeys)
 {

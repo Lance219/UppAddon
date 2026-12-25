@@ -7,43 +7,11 @@ class FieldDef
 	public:
 		class FieldValue;
 		
-		FieldDef ( FieldTypeId id = FT_UNKNOWN, const char * name = "", unsigned count = 1, bool nullable = true )
-				: nullbit ( unsigned ( -1 ) ),
-				tid ( id ),
-				nullable(nullable)
+		FieldDef(FieldTypeId id = FT_UNKNOWN, const char *name = "", unsigned = 1, bool nullable = true)
+			: tid(id), nullable(nullable), start(0), nullbit(unsigned(-1))
 		{
-			strncpy ( this->name, name, max_name_len );
-			this->name[max_name_len] = '\0';
+			snprintf(this->name, sizeof(this->name), "%.*s", int(max_name_len), name ? name : "");
 		}
-
-		FieldDef ( const FieldDef& aFdef )
-		{
-//			struct S{
-//				virtual ~S();
-//				FieldTypeId tid;
-//				std::int8_t nullable; // fixed sized bool
-//				char        name[max_name_len+1];
-//
-//				unsigned	start;
-//				unsigned	nullbit;
-//			};
-//			static_assert(std::is_polymorphic_v<FieldDef>);
-//			static_assert(sizeof(*this) == sizeof(S) );
-			memcpy(&tid, &aFdef.tid, sizeof(*this));
-			// basically copy bitwise but leave the vptr alone.
-//			if constexpr (lz::vptr_at_beginning)
-//			{
-//				memcpy(&tid, &aFdef.tid, sizeof(*this)-sizeof(void*));
-//			}else{
-//				memcpy((char*)this+sizeof(void*), (const char*)&aFdef+sizeof(void*),
-//					sizeof(*this)-sizeof(void*));
-//			}
-		}
-
-
-		// intended to be extended
-		//
-		//virtual ~FieldDef() {}
 
 		FieldDef& SetNullable(bool v = true){
 			nullable = static_cast<std::int8_t>(v);
@@ -89,7 +57,7 @@ class FieldDef
 
 		bool FieldIsNull ( const void * base ) const
 		{
-			return /*IsNullable() &&*/ !lz::GetBit ( base, nullbit );
+			return IsNullable() && !lz::GetBit ( base, nullbit );
 		}
 
 		void MarkAsSet ( void * base )noexcept

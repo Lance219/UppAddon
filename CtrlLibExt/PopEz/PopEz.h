@@ -259,8 +259,7 @@ class TreeListPopUp: public PopSlave, public Upp::Splitter
 
 struct PopMainEx
 {
-	PopMainEx (uint16 _delta) : delta ( _delta ),
-		man ( nullptr ), dummy ( 0 )
+	PopMainEx (uint16 _delta) : man ( nullptr ), dummy ( 0 ), delta ( _delta )
 	{
 	}
 
@@ -270,7 +269,7 @@ struct PopMainEx
 	}
 
 	virtual void GetPopupHint ( PopSlave::PopupHint& hint );
-	virtual void AcceptData ( const Value& key, const Value& text )
+	virtual void AcceptData ( const Value& key, const Value& )
 	{
 		GetMain().SetData ( key );
 		WhenSelect();

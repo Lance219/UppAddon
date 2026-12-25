@@ -18,13 +18,13 @@ public:
 protected:
 	int GetTy(int cy) const;
 protected:
-	virtual void HighlightText(Upp::Vector<Upp::EditField::Highlight>& hl){};
+	virtual void HighlightText(Upp::Vector<Upp::EditField::Highlight>&){};
 	int64 GetTotal()const override				{ return text.GetLength();	}
 	int	  GetCharAt(int64 pos)const	override	{ return text[(int)pos];	}
 
 	int	  GetCursor(int posx);
 
-	virtual void PaintSpace(Draw& w){}
+	virtual void PaintSpace(Draw&){}
 	virtual int GetSpaceLeft()const				{ return 0;					}
 	virtual int GetSpaceRight()const			{ return 0;					}
 	
@@ -71,7 +71,7 @@ protected:
 	bool showspaces : 1;
 	bool no_internal_margin : 1;
 	
-	int LowChar(int c) const { return 0x25af /*c + 0x2400*/; }
+	int LowChar(int) const { return 0x25af; }
 	int GetCharWidth(int c) const { return StdFont()[c < 32 ? LowChar(c) : c]; }
 	int     GetTextCx(const wchar *text, int n, bool password/*, Font fnt*/) const;
 	void Paints(Draw& w, int& x, int fcy, const wchar*& txt, Color ink, Color paper, int n,

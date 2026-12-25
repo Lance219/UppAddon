@@ -16,18 +16,17 @@ int  GridEz::Row::DataStorage() const
 	if ( lz::AsInt ( info ) == 0 )
 		return DT_NODATA;
 
-	if ( lz::AsInt ( info ) & 2 )
+	if(lz::AsUInt(info) & 1)
+		return (lz::AsUInt(info) >> 1) >= 1024 ? DT_EXTERNAL : DT_NODATA;
+	if(lz::AsUInt(info) & 2)
 		return DT_EXTERNAL;
-
-	if ( lz::AsInt ( info ) & 1 )
-		return ( lz::AsUInt ( info ) >> 1 ) >= 1024 ? DT_EXTERNAL : DT_NODATA;
 
 	return info->data_type;
 }
 
 String GridEz::Row::GetText ( int col ) const
 {
-	if ( info && ( lz::AsInt ( info ) &3 ) == 0 && col < info->cells.GetCount() )
+	if ( info && ( lz::AsInt ( info ) &3 ) == 0 && col >= 0 && col < info->cells.GetCount() )
 	{
 		return info->cells[col].GetDataString();
 	}
@@ -37,7 +36,7 @@ String GridEz::Row::GetText ( int col ) const
 
 Value GridEz::Row::GetData ( int col ) const
 {
-	if ( info && ( lz::AsInt ( info ) &3 ) == 0 && col < info->cells.GetCount() )
+	if ( info && ( lz::AsInt ( info ) &3 ) == 0 && col >= 0 && col < info->cells.GetCount() )
 	{
 		return info->cells[col].GetData();
 	}
@@ -85,58 +84,20 @@ GridEz::Row& GridEz::Row::StoreDataIDAndHeight ( int64 dataid, int h )
 	ASSERT ( h >= DEFAULT_ROW_HEIGHT );
 	ASSERT ( dataid >= -1 );
 
-#define TO_PTRUINT(x) static_cast<lz::ptruint>(x)
-
-	bool done = false;
-
-	switch ( ( static_cast<int> ( dataid == -1 ) << 1 ) | static_cast<int> ( h == DEFAULT_ROW_HEIGHT ) )
-	{
-
-		case 0: // valid data id, no default height
-
-			if ( h < 256 && dataid < (
-					 // biggest dataid can be stored with total bits minus 8MSB and 2LSB
-					 lz::ptruint ( 1 ) << ( sizeof ( info ) *8 - 8 - 2 )
-				 )
-			   )
-			{
-				AsUInt ( info ) = ( TO_PTRUINT ( h ) << ( sizeof ( info ) * 8 - 8 ) ) // put height to 8 MSB
-								  + ( TO_PTRUINT ( dataid ) << 2 ) // put data id to desired bits
-								  + 2; // so that we know it's a combination of height and data id
-				done = true;
-			}
-
-			break;
-
-		case 1: // has data id, default row height
-
-			if ( dataid < ( TO_PTRUINT ( 1 ) << ( sizeof ( info ) *8 - 1 ) ) - 1024 )
-				done = true, AsUInt ( info ) = ( ( static_cast<ptruint> ( dataid ) + 1024 ) << 1 ) + 1;
-
-			break;
-
-		case 2: //no data, non-default row height
-			if ( h < 1024 )
-				done = true, AsUInt ( info ) = ( h << 1 ) + 1;
-
-			break;
-
-		case 3: // has both data ID and non=default height
-			if ( h < 256 && dataid < max_combined_id )
-				done = true, AsUInt ( info ) = ( TO_PTRUINT ( h ) << ( sizeof ( info ) * 8 - 8 ) ) // height to the 8 MSB
-						+ ( TO_PTRUINT ( dataid ) << 2 ) // dataid to the designated position
-						+ 2;
-
-	}
-
-	if ( !done )
-	{
-		info = RowData::NewFrom ( dataid, h );
-	}
-
+	// Packed rows use the low bit for a single value, or the low two bits
+	// for a combined external id and height. Larger values use RowData.
+	if(dataid == -1 && h == DEFAULT_ROW_HEIGHT)
+		info = nullptr;
+	else if(dataid == -1 && h < 1024)
+		AsUInt(info) = (ptruint(h) << 1) | 1;
+	else if(dataid >= 0 && h == DEFAULT_ROW_HEIGHT &&
+	        uint64(dataid) < (ptruint(1) << (sizeof(info) * 8 - 1)) - 1024)
+		AsUInt(info) = ((ptruint(dataid) + 1024) << 1) | 1;
+	else if(dataid >= 0 && h >= 0 && h < 256 && uint64(dataid) <= max_combined_id)
+		AsUInt(info) = (ptruint(h) << (sizeof(info) * 8 - 8)) | (ptruint(dataid) << 2) | 2;
+	else
+		info = RowData::NewFrom(dataid, h);
 	return *this;
-
-#undef TO_PTRUINT
 }
 
 int64 GridEz::Row::RowDataId() const
@@ -301,8 +262,8 @@ GridEz::Row::RowData::~RowData()
 GridEz::Row::RowData*	GridEz::Row::RowData::NewFrom ( int64 dataid, int height )
 {
 	RowData* p = new RowData;
-	p->data_type = DT_EXTERNAL;
-	p->DataRowId ( dataid );
+	p->data_type = dataid < 0 ? DT_NODATA : DT_EXTERNAL;
+	p->datarowid = dataid;
 	p->Height ( height );
 	return p;
 }
@@ -315,7 +276,8 @@ int64      GridEz::Row::RowData::DataRowId() const
 
 GridEz::Row::RowData&	GridEz::Row::RowData::DataRowId ( int64 id )
 {
-	ASSERT ( this->data_type == DT_EXTERNAL );
+	ASSERT(data_type != DT_LOCAL);
+	data_type = id < 0 ? DT_NODATA : DT_EXTERNAL;
 	this->datarowid = id;
 	return *this;
 }
@@ -328,14 +290,7 @@ GridEz::Row::RowData&	GridEz::Row::RowData::Height ( int height )
 
 CellFormat& GridEz::Row::RowData::RowFormat()
 {
-	char * p = reinterpret_cast<char *> ( this ) + sizeof ( *this ); // what compiler think RowData's size is
-
-	if ( !this->hasrowfmt )
-		return Single<CellFormat>(nullptr); // return a Null format as it has none.
-
-	p += this->data_type == DT_EXTERNAL ? sizeof ( int64 ) : sizeof ( void * ); // skip data_id or data pointer
-
-	return *reinterpret_cast<CellFormat*> ( p );
+	return rowfmt;
 }
 
 

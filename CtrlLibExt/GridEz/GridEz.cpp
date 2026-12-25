@@ -40,6 +40,18 @@ GridEz::GridEz()
 	DefaultRowHeightFromFont().DefaultColWidthFromFont();
 }
 
+GridEz::~GridEz()
+{
+	Ctrl* c = editctrl;
+	editrow = -1;
+	editcol = -1;
+	editctrl = nullptr;
+	if(c) {
+		Unbox(*c);
+		c->Remove();
+	}
+}
+
 GridEz& GridEz::TreeColumn(int col)
 {
 	treecol = col;
@@ -85,6 +97,10 @@ int GridEz::VisibleAncestor(int row) const
 
 void GridEz::TreeChanged()
 {
+	if(IsEditing() && VisibleAncestor(editrow) != editrow) {
+		if(!AcceptEdit())
+			CancelEdit();
+	}
 	if(cached_data.who == this) {
 		cached_data.who = nullptr;
 		cached_data.resizing_rc = -1;
@@ -95,6 +111,162 @@ void GridEz::TreeChanged()
 		ScrollInto(currow);
 	}
 	Refresh();
+}
+
+void GridEz::PlaceEditCtrl()
+{
+	if(!IsEditing())
+		return;
+	const auto& map = CellMap();
+	Rect cellrect(map.Left(editcol), map.Top(editrow), map.Right(editcol), map.Bottom(editrow));
+	Rect visible = cellrect;
+	map.translateRect(cellrect, visible,
+	                  IsFixedTopRow(editrow) ? 0 : IsFixedBtmRow(editrow) ? 2 : 1,
+	                  IsFixedLeftCol(editcol) ? 0 : IsFixedRightCol(editcol) ? 2 : 1);
+
+	CellFormat fmt(nullptr);
+	fmt.Compose(rows[editrow].GetFormat(editcol), cols[editcol], format);
+	Rect r(cellrect);
+	r.left += fmt.MarginLeft();
+	r.right -= fmt.MarginRight();
+	r.top += fmt.MarginTop();
+	r.bottom -= fmt.MarginBottom();
+	if(editcol == treecol && IsTreeRow(editrow))
+		r.left += TreeButtonRect(editrow).right;
+	r.left += fmt.PaddingLeft();
+	r.right -= fmt.PaddingRight();
+	r.top += fmt.PaddingTop();
+	r.bottom -= fmt.PaddingBottom();
+
+	if(r.IsEmpty() || visible.IsEmpty()) {
+		if(IsBoxed(*editctrl))
+			Unbox(*editctrl);
+		editctrl->SetRect(0, 0, 0, 0);
+	}
+	else if(cellrect != visible) {
+		CheckBox(*editctrl, r, visible);
+	}
+	else {
+		if(IsBoxed(*editctrl))
+			Unbox(*editctrl);
+		editctrl->SetRect(r);
+	}
+}
+
+void GridEz::EndEdit()
+{
+	Ctrl* c = editctrl;
+	bool had_focus = c && c->HasFocusDeep();
+	editrow = -1;
+	editcol = -1;
+	editctrl = nullptr;
+	if(c) {
+		Unbox(*c);
+		c->Remove();
+	}
+	if(had_focus && IsWantFocus())
+		SetFocus();
+	Refresh();
+}
+
+bool GridEz::StartEdit(int row, int col)
+{
+	if(row < 0 || row >= GetCount() || col < 0 || col >= GetColCount())
+		return false;
+	if(IsFixedRow(row) || IsFixedCol(col) || cols[col].IsHidden())
+		return false;
+	if(rows[row].DataStorage() == DT_EXTERNAL || rows[row].GetCell(col).GetCtrl() != nullptr)
+		return false;
+	if(VisibleAncestor(row) != row)
+		return false;
+
+	Ctrl* ctrl = cols[col].Edit();
+	if(!ctrl)
+		return false;
+
+	if(IsEditing()) {
+		if(editrow == row && editcol == col && editctrl == ctrl) {
+			ctrl->SetFocus();
+			return true;
+		}
+		if(!AcceptEdit())
+			return false;
+	}
+
+	if(WhenBeforeEdit && !WhenBeforeEdit(row, col))
+		return false;
+
+	currow = row;
+	curcol = (int16)col;
+	ScrollInto(row);
+	if(!IsFitColumns())
+		scrollx.Set(CellMap().col.MakeVisible(col));
+
+	editrow = row;
+	editcol = (int16)col;
+	editctrl = ctrl;
+
+	ctrl->SetData(Get0(row, col));
+	ctrl->ClearModify();
+	if(!HasChildDeep(ctrl))
+		Add(*ctrl);
+	PlaceEditCtrl();
+	ctrl->Show();
+	ctrl->SetFocus();
+	if(auto* ef = dynamic_cast<EditField*>(ctrl))
+		ef->SelectAll();
+	Refresh();
+	return true;
+}
+
+bool GridEz::AcceptEdit()
+{
+	if(!IsEditing())
+		return true;
+	int r = editrow;
+	int c = editcol;
+	Ctrl* ctrl = editctrl;
+	if(ctrl->IsModified()) {
+		Value v = ctrl->GetData();
+		if(WhenAcceptEdit) {
+			if(!WhenAcceptEdit(r, c, v)) {
+				if(IsEditing() && editctrl == ctrl)
+					ctrl->SetFocus();
+				return false;
+			}
+		}
+		else {
+			Set(r, c, v);
+		}
+	}
+	if(IsEditing() && editrow == r && editcol == c && editctrl == ctrl) {
+		ctrl->ClearModify();
+		EndEdit();
+	}
+	return true;
+}
+
+void GridEz::CancelEdit()
+{
+	if(!IsEditing())
+		return;
+	editctrl->ClearModify();
+	EndEdit();
+}
+
+bool GridEz::MoveEdit(int direction)
+{
+	int r = editrow;
+	int c = editcol;
+	if(!AcceptEdit())
+		return false;
+	if(r < GetIndexOfFirstNonfixedRow() || r > GetIndexOfLastNonfixedRow())
+		return false;
+	for(int next = c + direction; next >= 0 && next < GetColCount(); next += direction) {
+		if(StartEdit(r, next))
+			return true;
+	}
+	return false;
 }
 
 GridEz& GridEz::Open(int row, bool open)
@@ -267,7 +439,10 @@ void GridEz::Paint(Draw& w)
 				break;
 
 			default:
-				di.ctrl = row.GetCell(di.col).GetCtrl();
+				if(IsEditing() && di.row == editrow && di.col == editcol)
+					di.ctrl = editctrl;
+				else
+					di.ctrl = row.GetCell(di.col).GetCtrl();
 				if(di.ctrl) {
 					Ctrl& c = *di.ctrl;
 
@@ -553,7 +728,7 @@ GridEz::Column& GridEz::AddColumn(StrLiteral name, int width, int dataid)
 GridEz::Row& GridEz::AddExternalRow(uint64 rowdataid, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
-	ASSERT(rowdataid != -1);
+	ASSERT(rowdataid != uint64(-1));
 	return rows.Add().StoreDataIDAndHeight(rowdataid, height);
 }
 
@@ -569,7 +744,7 @@ GridEz::Row& GridEz::InsertRow(int index, int height)
 GridEz::Row& GridEz::InsertExternalRow(int index, uint64 rowid, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
-	ASSERT(rowid != -1);
+	ASSERT(rowid != uint64(-1));
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
 	return (*p).StoreDataIDAndHeight(rowid, height);
 }
@@ -603,6 +778,9 @@ Value GridEz::Get0(int row, int col) const
 			return Null;
 	}
 
+	if(row >= GetCount() || col < 0)
+		return Null;
+
 	const Row& r = rows[row];
 
 	switch(r.DataStorage()) {
@@ -624,6 +802,7 @@ Value GridEz::Get0(int row, int col) const
 
 GridEz& GridEz::Clear(bool columns)
 {
+	CancelEdit();
 	currow = -1;
 	curcol = -1;
 	rows.Clear();
@@ -645,8 +824,10 @@ GridEz& GridEz::ClearNonfixedRows()
 {
 	// to do: update joined cells info
 
+	CancelEdit();
 	currow = -1;
-	rows.Remove(fixedtoprows, GetCount() - GetFixedRowCount());
+	if(GetCount() > GetFixedRowCount())
+		rows.Remove(fixedtoprows, GetCount() - GetFixedRowCount());
 
 	scrolly.Set(0);
 	scrolly.SetTotal(0);
@@ -665,6 +846,10 @@ void GridEz::MouseWheel(Point, int zdelta, dword) { scrolly.Wheel(zdelta); }
 void GridEz::LeftDown(Point p, dword flags)
 {
 	auto cp = GridToCell(p);
+	if(IsEditing() && (cp.row != editrow || cp.col != editcol)) {
+		if(!AcceptEdit())
+			return;
+	}
 	if(IsTreeButton(cp)) {
 		if(IsWantFocus())
 			SetFocus();
@@ -719,12 +904,14 @@ void GridEz::LeftDouble(Point p, dword flags)
 			Toggle(cp.row);
 		return;
 	}
+	if(StartEdit(cp.row, cp.col))
+		return;
 	if(WhenLeftDouble) {
 		WhenLeftDouble(p, flags);
 	}
 }
 
-void GridEz::RightDown(Point p, dword flags)
+void GridEz::RightDown(Point, dword)
 {
 	if(WhenBar)
 		MenuBar::Execute(WhenBar);
@@ -827,6 +1014,38 @@ void GridEz::GridToCell(Point p, GridEz::CellPoint& cp)
 
 bool GridEz::Key(dword key, int flags)
 {
+	if(IsEditing()) {
+		if(key == Upp::K_ENTER) {
+			AcceptEdit();
+			return true;
+		}
+		if(key == Upp::K_ESCAPE) {
+			CancelEdit();
+			return true;
+		}
+		if(key == Upp::K_TAB || key == Upp::K_SHIFT_TAB) {
+			MoveEdit(key == Upp::K_TAB ? 1 : -1);
+			return true;
+		}
+		if(key == K_UP || key == K_DOWN) {
+			if(AcceptEdit())
+				MoveRow(key == K_DOWN ? 1 : -1);
+			return true;
+		}
+		return Ctrl::Key(key, flags);
+	}
+
+	if(key == Upp::K_F2 || key == Upp::K_ENTER) {
+		if(currow >= 0) {
+			if(curcol >= 0 && StartEdit(currow, curcol))
+				return true;
+			if(curcol < 0)
+				for(int c = 0; c < GetColCount(); ++c)
+					if(StartEdit(currow, c))
+						return true;
+		}
+	}
+
 	if(IsTreeRow(currow)) {
 		if(key == Upp::K_SPACE && HasChildren(currow)) {
 			Toggle(currow);

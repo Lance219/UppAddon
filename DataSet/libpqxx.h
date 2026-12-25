@@ -134,8 +134,10 @@ public:
 
 	Connection& operator=(Connection&& con)
 	{
-		this->~Connection();
-		new (this) Connection(std::move(con));
+		if(this != &con) {
+			this->~Connection();
+			new (this) Connection(std::move(con));
+		}
 		return *this;
 	}
 

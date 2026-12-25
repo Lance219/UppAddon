@@ -8,16 +8,15 @@ public:
 	
 	~Column(){ CheckRemoveEdit(); }
 
-	Column() :  naturalwidth ( DEFAULT_COL_WIDTH ),
-				datacolumn ( -1 ), hidden(false), scaleweight(0),
+	Column() :  width ( DEFAULT_COL_WIDTH ), naturalwidth ( DEFAULT_COL_WIDTH ),
+				datacolumn ( -1 ), scaleweight(0), hidden(false),
 				canresize(true),format(nullptr),edit(nullptr) { }
 
-	int		Width() const { return static_cast<int16>(width); }
-	
-	
-	Column& Width ( int w );
+	// Only 0xffff means default. A signed 16-bit cast makes wide columns negative.
+	int Width() const { return width == 0xffff ? DEFAULT_COL_WIDTH : int(width); }
+	Column& Width(int w);
 
-	int		FullWidth() const {	return static_cast<int16>(naturalwidth);}
+	int FullWidth() const { return HasDefaultWidth() ? DEFAULT_COL_WIDTH : int(naturalwidth); }
 	Self&   FullWidth(int _width){
 			if( _width< DEFAULT_COL_WIDTH || _width>std::numeric_limits<decltype(naturalwidth)>::max()-1 )
 			{
@@ -37,7 +36,7 @@ public:
 
 	int		DataColumn() const
 	{
-		return datacolumn;
+		return datacolumn == 0xffff ? -1 : int(datacolumn);
 	}
 	
 	Ctrl*	Edit()const{ return const_cast<Self&>(*this).edit; }
@@ -54,6 +53,7 @@ public:
 		One<T> c;
 		c.Create(std::forward<Ts>(ts)...);
 		edit = MarkAsOwned(c.Detach());
+		return *this;
 	}
 		
 	byte	ScaleWeight()const			{ return scaleweight;			}
@@ -91,6 +91,7 @@ private:
 			edit->Remove();
 			if(IsOwned(edit))
 				delete edit;
+			edit = nullptr;
 		}
 	}
 

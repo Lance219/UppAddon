@@ -11,17 +11,13 @@ const int N = 100000;
 const int M = 4000;
 const size_t buffsize = 128;
 
-struct Buff{
+struct Buff : Upp::Moveable<Buff> {
 	Buff()noexcept=default;
 	Buff(const Buff&)noexcept=default;
 	Buff(Buff&&)noexcept=default;
 	
-	char buff[buffsize];
+	char buff[buffsize] = {};
 };
-
-namespace Upp{
-	NTL_MOVEABLE( Buff );
-}
 
 void TestInt();
 void TestIntInsert();
@@ -38,9 +34,6 @@ CONSOLE_APP_MAIN
 
 void TestCharBuffer()
 {
-	Buff buff;
-//	for(int i=0; i<buffsize; ++i)
-//		std::cout<< buff.buff[i]<<std::endl;
 	for(int i=0; i < M; ++i)
 	{
 		{

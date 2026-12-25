@@ -1,20 +1,26 @@
 class RecordSet::Record // act as the reference class
 {
-		Iterator& operator &() const;
+		friend class Iterator;
+		friend class RecordSet;
 
 	public:
 	Record() = default;
-		Record ( RecordDef* rdef, void * base ) : rdef ( rdef ), base ( base ) {}
+		Record ( const RecordDef* rdef, void * base ) : rdef ( rdef ), base ( base ) {}
 
-		Record ( const Record& r ) : rdef ( r.rdef ), base ( r.base ) {}
+		Record(const Record&) = default;
+		Record& operator=(const Record&) = default;
 
 		FieldValue operator[] ( int fieldIndex )
 		{
+			if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
+				throw std::out_of_range("Invalid field index");
 			return FieldValue ( &rdef->GetFieldDef ( fieldIndex ), base );
 		}
 
 		const FieldValue operator[] ( int fieldIndex ) const
 		{
+			if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
+				throw std::out_of_range("Invalid field index");
 			return FieldValue ( &rdef->GetFieldDef ( fieldIndex ), base );
 		}
 
@@ -50,8 +56,8 @@ class RecordSet::Record // act as the reference class
 		}
 
 	protected:
-		const RecordDef* rdef;
-		void  * base;
+		const RecordDef* rdef = nullptr;
+		void  * base = nullptr;
 };
 
 
@@ -64,125 +70,52 @@ public:
 	using reference = value_type&;
 	using iterator_category = std::random_access_iterator_tag;
 	
-	Iterator ( const RecordDef* rdef, void *base )
-			: rdef ( rdef ), base ( base )
-	{
-	}
+	Iterator(const RecordDef* def, void* base) : row(def, base) {}
 
-	Iterator ( const Iterator& i )
-			: rdef ( i.rdef ), base ( i.base )
-	{
-	}
+	reference operator*() { return row; }
+	const Record& operator*() const { return row; }
+	pointer operator->() { return &row; }
+	const Record* operator->() const { return &row; }
 
-	Iterator& operator= ( const Iterator& rhs )
+	// Indexing a proxy iterator must not advance it or return a reference to
+	// a temporary iterator's record.
+	Record operator[](difference_type n) const { return *(*this + n); }
+
+	Iterator& operator++() { return *this += 1; }
+	Iterator& operator--() { return *this -= 1; }
+	Iterator operator++(int) { Iterator old(*this); ++*this; return old; }
+	Iterator operator--(int) { Iterator old(*this); --*this; return old; }
+
+	Iterator& operator+=(difference_type n)
 	{
-		rdef = rhs.rdef;
-		base = rhs.base;
+		if(n)
+			row.base = static_cast<char*>(row.base) + n * row.rdef->GetRecordSize();
 		return *this;
 	}
+	Iterator& operator-=(difference_type n) { return *this += -n; }
+	Iterator operator+(difference_type n) const { Iterator i(*this); return i += n; }
+	Iterator operator-(difference_type n) const { return *this + (-n); }
+	friend Iterator operator+(difference_type n, Iterator i) { return i += n; }
 
-	reference operator*()
+	difference_type operator-(const Iterator& other) const
 	{
-		return *reinterpret_cast<Record*> ( this );
+		ASSERT(row.rdef == other.row.rdef);
+		if(row.base == other.row.base)
+			return 0;
+		return (static_cast<char*>(row.base) - static_cast<char*>(other.row.base))
+		     / row.rdef->GetRecordSize();
 	}
-	
-	pointer operator->(){
-		return reinterpret_cast<Record*> ( this );
-	}
-	reference operator[](difference_type n)
+	std::strong_ordering operator<=>(const Iterator& rhs) const
 	{
-		return *(*this+=n);
+		ASSERT(row.rdef == rhs.row.rdef);
+		return row.base <=> rhs.row.base;
 	}
-	
-
-	Iterator& operator++()
+	bool operator==(const Iterator& rhs) const
 	{
-		* ( lz::ptrint* ) &base += rdef->GetRecordSize();
-		return *this;
+		return row.rdef == rhs.row.rdef && row.base == rhs.row.base;
 	}
 
-	Iterator operator++ ( int )
-	{
-		Iterator i ( *this );
-		++*this;
-		return i;
-	}
-
-	Iterator operator--()
-	{
-		* ( lz::ptrint* ) &base -= rdef->GetRecordSize();
-		return *this;
-	}
-
-	Iterator operator-- ( int )
-	{
-		Iterator i ( *this );
-		--*this;
-		return i;
-	}
-
-	Iterator& operator+= ( int n )
-	{
-		* ( lz::ptrint* ) &base += n * rdef->GetRecordSize();
-		return *this;
-	}
-
-	Iterator operator+ ( int n )
-	{
-		Iterator i ( *this );
-		return i += n;
-	}
-
-	Iterator& operator-= ( int n )
-	{
-		return *this+=-n;
-	}
-	Iterator operator- ( int n )
-	{
-		return ( *this ) + ( -n );
-	}
-
-	int operator- ( Iterator i )
-	{
-		ASSERT ( i.rdef == rdef && ( ( char* ) base - ( char* ) i.base ) % i.rdef->GetRecordSize() == 0 );
-		return int ( ( ( char* ) base - ( char* ) i.base ) / ( int ) rdef->GetRecordSize() );
-
-	}
-
-	Record operator[] ( int n )
-	{
-		Iterator i ( *this );
-		i += n;
-		return *reinterpret_cast<Record*> ( &i );
-	}
-
-	friend std::strong_ordering operator<=>(const Iterator& lhs, const Iterator& rhs)
-	{
-		ASSERT ( lhs.rdef == rhs.rdef );
-		return lhs.base <=> rhs.base;
-	}
-		
-//		bool operator< ( const Iterator& rhs ) const
-//		{
-//			ASSERT ( rdef == rhs.rdef );
-//			return base < rhs.base;
-//		}
-
-		bool operator == ( const Iterator& rhs ) const
-		{
-			ASSERT ( rdef == rhs.rdef );
-			return base == rhs.base;
-		}
-
-//		bool operator != ( const Iterator& rhs ) const
-//		{
-//			ASSERT ( rdef == rhs.rdef );
-//			return base != rhs.base;
-//		}
-
-	protected:
-		const RecordDef* rdef;
-		void     * base;
-
-		friend class RecordSet;
+private:
+	Record row;
+	friend class RecordSet;
 };

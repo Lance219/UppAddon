@@ -118,7 +118,7 @@ struct CAManager
 					// col.visibles.size() is the number of column in GridEz
 	Vector<Vector<int>> joined;
 
-	CAManager(){}
+	CAManager() : col{}, row{} {}
 	void Set(Size& sz, int scrollX, int scrollY, int fixedLeftColCount,
 		int fixedRightColCount, int fixedTopRowCount, int fixedBtmRowCount
 	);

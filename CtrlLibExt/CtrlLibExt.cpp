@@ -218,7 +218,7 @@ bool FakeEdit::GetSelection(int& l, int& h) const
 	return true;
 }
 
-void FakeEdit::Finish(bool refresh)
+void FakeEdit::Finish(bool)
 {
 	if(anchor > text.GetLength()) anchor = text.GetLength();
 	if(cursor > text.GetLength()) cursor = text.GetLength();
@@ -256,8 +256,6 @@ void FakeEdit::Finish(bool refresh)
 		sc = x;
 		//RefreshAll();
 	}
-	if(refresh)
-		;//RefreshAll();
 }
 
 void FakeEdit::SelSource()

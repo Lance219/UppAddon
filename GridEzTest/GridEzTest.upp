@@ -1,14 +1,14 @@
 uses
 	Core,
 	plugin/gtest,
-	plugin/gtest,
 	CtrlLibExt;
 
 file
 	Test1.h,
 	Test1.cpp,
+	Tree.cpp,
 	GridEzTest.cpp;
 
 mainconfig
-	"" = "";
+	"" = "GUI";
 

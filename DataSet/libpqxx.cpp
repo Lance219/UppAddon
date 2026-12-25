@@ -1,5 +1,6 @@
 //---------------------------------------------------------------------------
 #include <libpq-fe.h>
+#include <bit>
 extern "C" PGresult* PQexecParams(PGconn* conn, const char* command, int nParams,
                                   const Oid* paramTypes, const char* const* paramValues,
                                   const int* paramLengths, const int* paramFormats,
@@ -16,55 +17,27 @@ constexpr static int INV_READ= 0x00040000;
 
 #include "libpqxx.h"
 
-#ifndef _MSC_VER
-long long ntohll(long long d)
-{
-#ifdef CPU_LE
-	char h[8];
-	int q;
-	h[7] = *reinterpret_cast<char*>(&d);
-	h[6] = *(reinterpret_cast<char*>(&d) + 1);
-	h[5] = *(reinterpret_cast<char*>(&d) + 2);
-	h[4] = *(reinterpret_cast<char*>(&d) + 3);
-	h[3] = *(reinterpret_cast<char*>(&d) + 4);
-	h[2] = *(reinterpret_cast<char*>(&d) + 5);
-	h[1] = *(reinterpret_cast<char*>(&d) + 6);
-	h[0] = *(reinterpret_cast<char*>(&d) + 7);
-	return *reinterpret_cast<long long*>(h);
-#else
-	return d;
-#endif
-}
-
-// don't know how to do it portably, do nothing for now
-float ntohf(float f) { return f; }
-
-double ntohd(double d) { return d; }
-
-#endif
-
-//---------------------------------------------------------------------------
 using namespace Upp;
 
-// for simplicity, convert numeric binary representation to double
-static double numeric(int16* p, int len)
+// PostgreSQL numeric values contain a four-word header and base-10000 digits.
+static double numeric(const char* p, int len)
 {
-	int16 numdigit = ntohs(p[0]);
-	int16 weight = ntohs(p[1]);
-
-	ASSERT(numdigit == 0 || len == numdigit + 4);
-	if(numdigit == 0)
-		return len == 4 ? 0.0 : nan("");
-	double v = ntohs(p[4]);
-	for(int i = 5; i < len; ++i)
-		v *= 10000, v += ntohs(p[i]);
-	v *= pow(10000, weight + 1 - numdigit);
-
-	int sign = ntohs(p[2]);
-	ASSERT(sign == 0 || sign == 16384);
-	if(sign)
-		v *= -1;
-	return v;
+	if(len < 8)
+		throw Exc("Incomplete PostgreSQL numeric header");
+	const int digits = Peek16be(p);
+	const int weight = int16(Peek16be(p + 2));
+	const int sign = Peek16be(p + 4);
+	if(len != 8 + 2 * digits)
+		throw Exc("Invalid PostgreSQL numeric length");
+	if(sign == 0xc000)
+		return std::numeric_limits<double>::quiet_NaN();
+	if(sign == 0xd000 || sign == 0xf000)
+		return sign == 0xd000 ? std::numeric_limits<double>::infinity()
+		                      : -std::numeric_limits<double>::infinity();
+	double value = 0;
+	for(int i = 0; i < digits; ++i)
+		value += Peek16be(p + 8 + i * 2) * pow(10000., weight - i);
+	return sign == 0x4000 ? -value : value;
 }
 
 BEGIN_NAMESPACE_LZ
@@ -72,41 +45,19 @@ inline namespace pg{
 
 Connection::Result Connection::Exec(const char* sql) const
 {
-	for(int retry = 7; retry != 0; --retry) {
-		auto _res = PQexecParams(_conn, sql, 0, nullptr, nullptr, nullptr, nullptr, 1);
-		if(auto _stat = PQresultStatus(_res);
-		   _stat != PGRES_BAD_RESPONSE && _stat != PGRES_FATAL_ERROR) [[likely]]
-			return _res;
-
-		PQclear(_res);
-
-		if(PQstatus(_conn) != CONNECTION_BAD)
-			break;
-		Sleep(300);
-		PQreset(_conn);
-	}
-	throw Exc(PQerrorMessage(_conn));
-
-	// original implementation, rewrite to get rid of 'goto'
-	//_tryagain:
-	//    _res = PQexecParams(_conn, sql, 0, nullptr,nullptr,nullptr,nullptr,1);
-	//
-	//    ExecStatusType _stat=PQresultStatus(_res);
-	//    if(_stat == PGRES_BAD_RESPONSE || _stat== PGRES_FATAL_ERROR){
-	//		if( PQstatus(_conn)==CONNECTION_BAD && ++retry <7 ){
-	//			PQreset (_conn);
-	//			Sleep(300);
-	//			if(_res)
-	//				PQclear(_res);
-	//			goto _tryagain;
-	//		}
-	//        Exc e(PQerrorMessage(_conn));
-	//        if(_res)
-	//			PQclear(_res);
-	//        throw e;
-	//    }
-	//    return _res;
-	//
+	// A disconnected server may already have applied the command. Replaying
+	// it here could repeat a write or run it outside its transaction.
+	if(!_conn)
+		throw Exc("No PostgreSQL connection");
+	PGresult* result = PQexecParams(_conn, sql, 0, nullptr, nullptr, nullptr, nullptr, 1);
+	if(!result)
+		throw Exc(PQerrorMessage(_conn));
+	const auto status = PQresultStatus(result);
+	if(status != PGRES_BAD_RESPONSE && status != PGRES_FATAL_ERROR)
+		return result;
+	Exc error(PQresultErrorMessage(result));
+	PQclear(result);
+	throw error;
 }
 
 bool Connection::TryOpen(const char* sql, RecordSet& r) const
@@ -210,7 +161,8 @@ bool Connection::TableExists(const char* tblename)
 
 RecordSet Connection::ListTables() const
 {
-	return Open("select relname from pg_class where relkind='r' and relowner<>10");
+	return Open("SELECT table_name::text FROM information_schema.tables "
+	            "WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name");
 }
 
 bool Connection::TableHasColumn(const char* tblname, const char* colname)
@@ -243,7 +195,7 @@ int Connection::ExecSQL(const char* sql)
 String Connection::ExportTableDefs()
 {
 	String s;
-	auto r = Open("select relname from pg_class where relkind='r' and relowner<>10");
+	auto r = ListTables();
 	while(!r.Eof()) {
 		s << ExportTableDef(r(0).Get<String>());
 		r.Next();
@@ -254,14 +206,8 @@ String Connection::ExportTableDefs()
 String Connection::ExportTableDef(String tbl)
 {
 	String s;
-	auto r = Open(String().Cat() << "SELECT * FROM information_schema.columns where table_name="
+	auto r = Open(String().Cat() << "SELECT * FROM information_schema.columns WHERE table_schema=current_schema() AND table_name="
 	                             << sql_quote(tbl) << " order by ordinal_position");
-
-	auto t =
-		Open(String().Cat()
-	         << "SELECT column_name FROM information_schema.key_column_usage WHERE table_name="
-	         << sql_quote(tbl)
-	         << " AND position_in_unique_constraint IS NULL ORDER BY ordinal_position");
 
 	// refer to https://stackoverflow.com/questions/1152260/how-to-list-table-foreign-keys
 	// query to retrieve foreign keys
@@ -284,7 +230,7 @@ FROM information_schema.table_constraints AS tc
 	JOIN information_schema.constraint_column_usage AS ccu
       ON ccu.constraint_name = tc.constraint_name
       AND ccu.table_schema = tc.table_schema
-WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name=)"
+WHERE tc.table_schema=current_schema() AND tc.constraint_type = 'FOREIGN KEY' AND tc.table_name=)"
 		<< sql_quote(tbl);
 
 	RecordSet u = Open(s);
@@ -304,8 +250,8 @@ FROM information_schema.table_constraints tco
 JOIN information_schema.key_column_usage kcu 
      ON kcu.constraint_name = tco.constraint_name
      AND kcu.constraint_schema = tco.constraint_schema
-     AND kcu.constraint_name = tco.constraint_name
-WHERE tco.table_name=)" << sql_quote(tbl)
+     AND kcu.table_name = tco.table_name
+WHERE tco.table_schema=current_schema() AND tco.table_name=)" << sql_quote(tbl)
 	                             <<
 	              R"( AND tco.constraint_type = 'PRIMARY KEY'
 ORDER BY ordinal_position)");
@@ -325,7 +271,7 @@ ORDER BY ordinal_position)");
 					if(!r["character_maximum_length"].IsNull())
 						type << '(' << r["character_maximum_length"].Get<int32>() << ')';
 				}
-				else if(type == "NUMERIC") {
+				else if(type == "NUMERIC" && !r["numeric_precision"].IsNull() && !r["numeric_scale"].IsNull()) {
 					type << '(' << r["numeric_precision"].Get<int32>() << ','
 						 << r["numeric_scale"].Get<int32>() << ')';
 				}
@@ -362,7 +308,7 @@ Connection::Result::operator RecordSet() const
 {
 	RecordSet rs;
 	AssignTo(rs);
-	return std::move(rs);
+	return rs;
 }
 
 void Connection::Result::AssignTo(RecordSet& rs) const
@@ -371,6 +317,7 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 	rs.Clear();
 	rs.SetName(name);
 	RecordDef rdef;
+	Vector<int> columns;
 	if(this->N() == 0)
 		return;
 
@@ -383,7 +330,9 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 			tid = FT_BIT;
 			break;
 			// rs.AddField<bit>(fn);
-		// 17;"bytea"
+		case 17: // bytea
+			tid = FT_BLOB;
+			break;
 		// 18;"char"
 		case 20: //;"int64"
 			tid = FT_INT64;
@@ -433,6 +382,9 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 			break;
 		// case 702: //"abstime"
 		// case 703: //"reltime"
+		case 1082: // DATE
+			tid = FT_DATE;
+			break;
 		case 1114: // TIMESTAMP
 			tid = FT_TIME;
 			break;
@@ -440,8 +392,11 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 			LOG(String().Cat() << fn << " of unknow type id " << oid);
 			continue;
 		}
+		columns.Add(i);
 		rdef.Add(fn, tid);
 	}
+	if(columns.IsEmpty())
+		return;
 	rs.SetRecordDef(std::move(rdef.PhysicalLayout()));
 	// const_cast<RecordDef&>(rs.GetRecordDef()).PhysicalLayout();
 	//
@@ -450,29 +405,32 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 	for(int r = 0; r < this->M(); ++r) {
 		rs.Append();
 		for(int c = 0; c < (int)rs.GetRecordDef().GetFieldCount(); ++c) {
-			if(PQgetisnull(_res, r, (int)c))
+			const int src = columns[c];
+			if(PQgetisnull(_res, r, src))
 				continue;
-			const char* s = PQgetvalue(_res, r, (int)c);
+			const char* s = PQgetvalue(_res, r, src);
 
-			if(1 == PQfformat(_res, c) /*binary*/) {
-				switch(PQftype(_res, c)) {
+			if(1 == PQfformat(_res, src) /*binary*/) {
+				switch(PQftype(_res, src)) {
 				case 16: // boolean // 1 byte for binary boolean value PG
-					ASSERT(PQgetlength(_res, r, c) == 1);
+					ASSERT(PQgetlength(_res, r, src) == 1);
 					rs(c).SetBit(*s != 0);
 					break;
 					// rs.AddField<bit>(fn);
-				// 17;"bytea"
+				case 17:
+					rs(c).Set(Blob(s, PQgetlength(_res, r, src)));
+					break;
 				// 18;"char"
 				// 19;"name"
 				case 20: // 64bit integer
-					rs(c).As<int64>() = ntohll(*(int64*)s);
+					rs(c).As<int64>() = Peek64be(s);
 					break;
 				case 21: //;"int2"
-					rs(c).As<int16>() = ntohs(*(int16*)s);
+					rs(c).As<int16>() = int16(Peek16be(s));
 					break;
 				// 22;"int2vector"
 				case 23: //"int4"
-					rs(c).As<int32>() = ntohl(*(int32*)s);
+					rs(c).As<int32>() = Peek32be(s);
 					break;
 				// 24: //"regproc"
 				case 19:   //"name"
@@ -505,21 +463,26 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 				// 650: //"cidr"
 				// 651: //"_cidr"
 				case 700: //"float4"
-					rs(c).As<float>() = ntohf(*(unsigned*)s);
+					rs(c).As<float>() = std::bit_cast<float>(Peek32be(s));
 					break;
 				case 701: //"float8"
-					rs(c).As<double>() = ntohd(*(int64*)s);
+					rs(c).As<double>() = std::bit_cast<double>(Peek64be(s));
 					break;
 				case 1700: // numeric
-					ASSERT(PQgetlength(_res, r, c) % 2 == 0);
-					rs(c).As<double>() = numeric((int16*)s, PQgetlength(_res, r, c) / 2);
+					ASSERT(PQgetlength(_res, r, src) % 2 == 0);
+					rs(c).As<double>() = numeric(s, PQgetlength(_res, r, src));
 					break;
 				// case 702: //"abstime"
 				// case 703: //"reltime"
-				case 1114: // TIMESTAMP
-					rs(c).As<Time>().Set(ntohll(*(int64*)s) / 1000000 +
-					                     (2000LL * 365 + 485) * 24 * 3600);
+				case 1082:
+					rs(c).As<Date>() = Date(2000, 1, 1) + int32(Peek32be(s));
 					break;
+				case 1114: {
+					int64 micros = Peek64be(s);
+					int64 seconds = micros / 1000000 - (micros % 1000000 < 0);
+					rs(c).As<Time>() = Time(2000, 1, 1) + seconds;
+					break;
+				}
 				default:
 					LOG("UNPROCESSED FIELD ASSIGNMENT in Connection::AssignTo!");
 					continue;
@@ -590,7 +553,12 @@ Connection::~Connection()
 }
 
 void Connection::BeginTrans() { (void)Exec("BEGIN"); }
-void Connection::CommitTrans() { (void)Exec("COMMIT"); }
+void Connection::CommitTrans()
+{
+	Result result = Exec("COMMIT");
+	if(strcmp(PQcmdStatus(result.GetRes()), "COMMIT") != 0)
+		throw Exc("PostgreSQL rolled back the transaction");
+}
 void Connection::RollBack() { (void)Exec("ROLLBACK"); }
 
 String Connection::EscapeLiteral(const char* str)
@@ -653,6 +621,11 @@ static String SqlFieldValue(RecordSet& rs, int i)
 	case FT_STRING:
 		s = sql_quote(rs(i).Get<String>());
 		break;
+	case FT_BLOB: {
+		const Blob& b = rs(i).Get<Blob>();
+		s << "decode('" << Upp::HexString(b.Bytes(), int(b.Length())) << "','hex')";
+		break;
+	}
 	case FT_DATE:
 		s << '\'' << FormatDate(rs(i).Get<Date>(), "YYYY-M-D") << '\'';
 		break; // Upp::Date
@@ -660,7 +633,7 @@ static String SqlFieldValue(RecordSet& rs, int i)
 		s << '\'' << FormatTime(rs(i).Get<Time>(), "YYYY-M-D h:m:s") << '\'';
 		break; // Upp::Time
 	default:
-		throw "type not handled!";
+		throw Exc("Unsupported PostgreSQL field type");
 		//	    case FT_BLOB:
 		//			break;
 		//		case FT_PCHAR:
@@ -671,75 +644,86 @@ static String SqlFieldValue(RecordSet& rs, int i)
 	return s;
 }
 
-bool Connection::Save(RecordSet& rs, const char* _tbl, int pkey_index)
+static String QuoteIdentifier(PGconn* conn, const char* name)
 {
-	if(_tbl == nullptr || _tbl[0] == '\0')
-		if((_tbl = rs.GetName())[0] == '\0')
-			return false;
-	_tbl = PQescapeIdentifier(_conn, _tbl, size_t(-1));
-	String tbl = _tbl;
-	PQfreemem(const_cast<char*>(_tbl));
+	if(!conn || !name || !*name)
+		throw Exc("Missing database connection or identifier");
+	char* escaped = PQescapeIdentifier(conn, name, strlen(name));
+	if(!escaped)
+		throw Exc(PQerrorMessage(conn));
+	String result = escaped;
+	PQfreemem(escaped);
+	return result;
+}
 
-	const RecordDef& rdef = rs.GetRecordDef();
-	String sql, s;
-	bool newrec = false;
+bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
+{
+	if(!table || !*table)
+		table = rs.GetName();
+	const RecordDef& def = rs.GetRecordDef();
+	if(!*table || rs.Eof() || rs.Bof() || pkey_index < 0 ||
+	   pkey_index >= def.GetFieldCount() || def.GetFieldCount() < 2)
+		return false;
 
-again:
-	if(rs(pkey_index).IsNull()) // new record
-	{
-		newrec = true;
-		sql << "INSERT INTO " << tbl << '(';
-		for(int i = 0; i < (int)rdef.GetFieldCount(); ++i) {
-			if(i != pkey_index) {
-				sql << rdef.GetFieldDef(i).GetFieldName() << ',';
-				s << SqlFieldValue(rs, i) << ',';
+	try {
+		String tbl = QuoteIdentifier(_conn, table);
+		auto column = [&](int i) { return QuoteIdentifier(_conn, def.GetFieldDef(i).GetFieldName()); };
+		String key = column(pkey_index);
+		String sql;
+		if(rs(pkey_index).IsNull()) {
+			const auto type = def.GetFieldDef(pkey_index).GetFieldType();
+			if(type != FT_INT16 && type != FT_INT32 && type != FT_INT64 && type != FT_STRING)
+				return false;
+			String values;
+			sql << "INSERT INTO " << tbl << '(';
+			for(int i = 0; i < def.GetFieldCount(); ++i) {
+				if(i == pkey_index)
+					continue;
+				if(!values.IsEmpty()) {
+					sql << ',';
+					values << ',';
+				}
+				sql << column(i);
+				values << SqlFieldValue(rs, i);
 			}
+			sql << ") VALUES (" << values << ") RETURNING " << key;
+			auto result = Open(sql);
+			if(result.IsEmpty() || result(0).IsNull() ||
+			   result.GetRecordDef().GetFieldDef(0).GetFieldType() != type)
+				return false;
+			switch(type) {
+			case FT_INT16: rs(pkey_index).Set(result(0).Get<int16>()); break;
+			case FT_INT32: rs(pkey_index).Set(result(0).Get<int32>()); break;
+			case FT_INT64: rs(pkey_index).Set(result(0).Get<int64>()); break;
+			case FT_STRING: rs(pkey_index).Set(result(0).Get<String>()); break;
+			default: return false;
+			}
+			return true;
 		}
-		sql.Remove(sql.GetLength() - 1);
-		s.Remove(s.GetLength() - 1);
-		sql << ")VALUES(" << s << ") RETURNING " << rdef.GetFieldDef(pkey_index).GetFieldName();
-		try {
-			auto t = Open(sql);
-			rs(pkey_index) = t(0).Get<int32>(); // might be some other types!!!
-		}
-		catch(...) {
-			DUMP(sql);
-			return false;
-		}
-	}
-	else {
+
 		sql << "UPDATE " << tbl << " SET ";
-		for(int i = 0; i < (int)rdef.GetFieldCount(); ++i)
-			if(i != pkey_index)
-				sql << rdef.GetFieldDef(i).GetFieldName() << '=' << SqlFieldValue(rs, i) << ',';
-		sql.Remove(sql.GetLength() - 1);
-		sql << " WHERE " << rdef.GetFieldDef(pkey_index).GetFieldName() << '='
-			<< SqlFieldValue(rs, pkey_index);
-		try {
-			int rowsaffected = ExecSQL(sql);
-			if(rowsaffected == 0) // update with no record
-			{
-				rs(pkey_index).SetNull();
-				sql.Clear();
-				goto again;
-			}
+		bool first = true;
+		for(int i = 0; i < def.GetFieldCount(); ++i) {
+			if(i == pkey_index)
+				continue;
+			if(!first)
+				sql << ',';
+			first = false;
+			sql << column(i) << '=' << SqlFieldValue(rs, i);
 		}
-		catch(Exc& e) {
-			DUMP(sql);
-			RLOG(e);
-			return false;
-		}
+		sql << " WHERE " << key << '=' << SqlFieldValue(rs, pkey_index);
+		// A stale key must not silently create another record.
+		return ExecSQL(sql) == 1;
 	}
-	return true;
+	catch(const Exc& e) {
+		RLOG(e);
+		return false;
+	}
 }
 
 RecordSet Connection::RecordSetFromTable(const char* tbl)
 {
-	String sql;
-	tbl = PQescapeIdentifier(_conn, tbl, size_t(-1));
-	sql << "SELECT * FROM " << tbl << " WHERE FALSE";
-	PQfreemem(const_cast<char*>(tbl));
-	return Exec(sql);
+	return Open(String().Cat() << "SELECT * FROM " << QuoteIdentifier(_conn, tbl) << " WHERE FALSE");
 }
 
 }

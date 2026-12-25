@@ -42,7 +42,7 @@ void PopSlave::AddHint(const PopupHint& hint, PopMainEx* ex)
 
 	case 1:
 		hint_count = hint_count + 1;
-		// deliberate fall-through
+		[[fallthrough]];
 
 	case 2:
 		hints[cur_hint_index == 0 ? 1 : 0] = hint;
@@ -377,7 +377,7 @@ TreeListPopUp::TreeListPopUp()
 	Horz(tree, list);
 	tree.NoWantFocus();
 	list.NoWantFocus();
-	list.WhenRowColor = [](int r, Color& ink, Color& paper, int) {
+	list.WhenRowColor = [](int r, Color&, Color& paper, int) {
 		if(r % 4 == 3)
 			paper = Gray();//Blend(Cyan(), White());
 	};

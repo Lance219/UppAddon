@@ -73,8 +73,10 @@ class Cell : public Moveable<Cell>
 		Cell ( const Cell& ) = delete;
 		Cell& operator = ( Cell && cell )
 		{
-			this->~Cell();
-			std::construct_at(this, std::move(cell));
+			if(this != &cell) {
+				this->~Cell();
+				std::construct_at(this, std::move(cell));
+			}
 			return *this;
 		}
 
@@ -85,7 +87,7 @@ class Cell : public Moveable<Cell>
 			{
 				One<T> p;
 
-				p.Create ( std::forward(args)... );
+				p.Create ( std::forward<Args>(args)... );
 				t = p.Detach();
 			}
 
@@ -98,70 +100,36 @@ class Cell : public Moveable<Cell>
 
 		String GetDataString() const
 		{
-			return pCellData == nullptr ? String() :
-				   ( lz::AsInt ( pCellData ) & 3 ) == 0 ?
-				   pCellData->GetDataString() :
-				   String ( GetDataPChar() );
+			if(!pCellData)
+				return String();
+			if(GetFlags() == 3)
+				return Upp::AsString(GetCtrl()->GetData());
+			return GetFlags() ? String(GetDataPChar()) : pCellData->GetDataString();
 		}
 
 		Value GetData() const
 		{
-			if ( !pCellData )
+			if(!pCellData)
 				return Null;
-
-			switch ( AsInt ( pCellData ) & 3 )
-			{
-
-				case 1: //StrLiteral
-					return Value ( ( const char* ) pCellData - 1 );
-
-				case 2:
-					return reinterpret_cast<const Ctrl*> (
-							   ( const char* ) pCellData - 2
-						   );
-
-				case 3:
-					return reinterpret_cast<const Ctrl*> (
-							   ( const char* ) pCellData - 3
-						   );
-			};
-
-			return pCellData->GetData();
+			if(GetFlags() == 3)
+				return GetCtrl()->GetData();
+			return GetFlags() ? Value(GetDataPChar()) : pCellData->GetData();
 		}
 
 		Ctrl* GetCtrl() const
 		{
-			switch ( int f = GetFlags() )
-			{
-
-				case 0:
-					return pCellData ? pCellData->GetCtrl() : nullptr;
-
-				case 2:
-				case 3:
-					return reinterpret_cast<Ctrl*> (
-							   lz::AsInt ( pCellData ) - f
-						   );
-//
-//				case 3:
-//					return reinterpret_cast<Ctrl*> (
-//							   lz::AsInt ( pCellData ) - 3
-//						   );
-			}
-
-			return nullptr;
+			if(GetFlags() == 3)
+				return reinterpret_cast<Ctrl*>(lz::AsUInt(pCellData) - 3);
+			return pCellData && !GetFlags() ? pCellData->GetCtrl() : nullptr;
 		}
 
 		const CellFormat& GetFormat() const
 		{
-			return pCellData == nullptr ||
-				   GetFlags() != 0 ?
-				   CellFormat::NullCellFormat() :
-				   *pCellData->GetFormat();
-
+			const CellFormat* fmt = pCellData && !GetFlags() ? pCellData->GetFormat() : nullptr;
+			return fmt ? *fmt : CellFormat::NullCellFormat();
 		}
 
-		const static Cell& NullCell()
+		static const Cell& NullCell()
 		{
 			static Cell cell;
 			return cell;
@@ -169,55 +137,12 @@ class Cell : public Moveable<Cell>
 
 	private:
 		CellData * pCellData = nullptr;
-	#ifdef CPU_64
-		int GetFlags()const{
-			return AsInt( pCellData ) & 7;
-		}
-		void SetFlags(int flag){
-			ASSERT(flag>=0 && flag <=7);
-			*reinterpret_cast<ptrint*>(&pCellData) |= ((1<<3)-1);
-//			pCellData = ptr_as_int(pCellData) |= ((1<<2)-1);
-		}
-	#elif defined(CPU_32)
-		int32		flag;
-		int GetFlags()const{
-			return flags;
-		}
-		void SetFlags(int _flag){
-			flag = _flag;
-		}
-	#endif
+		// 0 = ordinary cell, 1 = literal, 2 = translated literal, 3 = control.
+		int GetFlags() const { return lz::AsUInt(pCellData) & 3; }
 
-		void MaskAsASCIIZPointer ( const char* p )
+		void MaskAsCtrlPointer(Ctrl* ctrl)
 		{
-			lz::AsInt ( pCellData ) = lz::AsInt ( p ) + 1;
-		}
-
-		void MaskAsCtrlPointer ( Ctrl* ctrl )
-		{
-			lz::AsUInt ( pCellData ) = lz::AsUInt ( ctrl ) + 3;
-		}
-
-		// 2021-12-05 AsUInt(ctrl)+3 now free to be taken!!
-		void MaskAsOwnedCtrlPointer ( Ctrl* ctrl )
-		{
-			MaskAsCtrlPointer ( MarkAsOwned ( ctrl ) );
-		}
-
-//		int PiggyAttribute() const
-//		{
-//			return lz::AsInt ( pCellData ) & 3;
-//		}
-
-		bool IsCtrlPointer() const
-		{
-			return ( lz::AsInt ( pCellData ) & 3 ) == 2;
-		}
-
-		//bool IsOwnedCtrlPointer()const	{ return ( AsInt(pCellData) & 3 )==3; }
-		bool IsASCIIZPointer() const
-		{
-			return ( lz::AsInt ( pCellData ) & 3 ) == 1;
+			lz::AsUInt(pCellData) = lz::AsUInt(ctrl) + 3;
 		}
 };
 

@@ -132,8 +132,7 @@ int compare(FieldTypeId fid, const void * lhs, const void * rhs)
 	{
 	case FT_BIT:
 		return int(lz::ptrint(lhs)-lz::ptrint(rhs));
-	case FT_BOOL:
-		return *(const lz::boolint*)lhs<*(const lz::boolint*)rhs;
+	CASE(FT_BOOL, bool);
 	CASE(FT_INT8, int8);
 	CASE(FT_INT16, int16);
 	CASE(FT_INT32, int32);
@@ -145,6 +144,7 @@ int compare(FieldTypeId fid, const void * lhs, const void * rhs)
 	CASE(FT_FLOAT, float);
 	CASE(FT_DOUBLE, double);
 	CASE(FT_STRING, String);
+	CASE(FT_DATE, Date);
 	CASE(FT_TIME, Time);
 	//LZ_ENTRY(FT_VALUE, Value);
 	default:
@@ -449,7 +449,7 @@ String SqlQuoteIdentifier(const char *s)
 			normal=false; break;
 		}
 	}
-	if(*s>='0' && *s<='9')
+	if((*s>='0' && *s<='9') || Upp::ToLower(String(s)) != s)
 		normal=false;
 	if(normal){
 		const int n=sizeof(keywords)/sizeof(keywords[0]);
@@ -467,8 +467,8 @@ String SqlQuoteIdentifier(const char *s)
 		t<<'"';
 		while( (c=*s++)!='\0' )
 		{
-			if(c=='\\' || c=='"')
-				t<<'\\';
+			if(c=='"')
+				t<<'"';
 			t<<(char)c;
 		}
 		t<<'"';

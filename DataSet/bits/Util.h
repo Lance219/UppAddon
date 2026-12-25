@@ -13,57 +13,39 @@ Upp::String sql_like(const char* s);
 Upp::String SqlQuoteIdentifier(const char* s);
 
 class bit;
-// blob is moveable, but no need to let the world know.
-//
-// I never had a chance to use Blob yet, so it's not tested and might not work at all.
-
+// Own a copy of the binary data. Database row buffers expire on the next step.
 class Blob {
-
 public:
-	Blob()
-		: p(NULL)
+	Blob() = default;
+	Blob(const void* source, size_t length)
 	{
-	}
-
-	~Blob() { delete[] (char*)p; }
-
-	Blob(Blob&& b) { *this = std::move(b); }
-
-	Blob(const Blob& b)
-		: p((rblob*)new char[b.p->len + sizeof(p->len)])
-	{
-		memcpy(p, b.p, b.p->len + sizeof(p->len));
-	}
-
-	Blob& operator=(Blob&& b)
-	{
-		std::swap(p, b.p);
-		return *this;
-	}
-
-	Blob& operator=(const Blob& b)
-	{
-		if(this != &b) {
-			this->~Blob();
-			new (this) Blob(b);
+		if(length && !source)
+			throw std::invalid_argument("Missing blob data");
+		if(length) {
+			data = new char[length];
+			memcpy(data, source, length);
+			len = length;
 		}
-
+	}
+	Blob(const Blob& b) : Blob(b.data, b.len) {}
+	Blob(Blob&& b) noexcept : data(b.data), len(b.len) {
+		b.data = nullptr;
+		b.len = 0;
+	}
+	Blob& operator=(Blob b) noexcept {
+		std::swap(data, b.data);
+		std::swap(len, b.len);
 		return *this;
 	}
+	~Blob() { delete[] data; }
 
-	size_t Length() const { return p ? p->len : 0; }
-
-	char* Bytes() { return p->data; }
-
-	const char* Bytes() const { return p->data; }
+	size_t Length() const { return len; }
+	char* Bytes() { return data; }
+	const char* Bytes() const { return data; }
 
 private:
-	struct rblob {
-		size_t len;
-		char data[1];
-	};
-
-	rblob* p;
+	char* data = nullptr;
+	size_t len = 0;
 };
 
 // for a field, we want to know:

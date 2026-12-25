@@ -35,7 +35,6 @@ public:
 	void Set ( const T& v )
 	{
 		auto srcid = Type2Id<lz::TrimIntegral<T>>::id;
-		auto destid = fldDef->tid;
 		
 		if constexpr (std::is_assignable_v<T, T> || std::is_trivial_v<T>)
 		{

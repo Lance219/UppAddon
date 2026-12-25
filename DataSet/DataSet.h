@@ -13,6 +13,13 @@
 #endif
 
 
+// X11 can load FreeType before this header in U++ BLITZ builds.
+// Keep its integer macros out of the field type declarations.
+#pragma push_macro("FT_INT64")
+#pragma push_macro("FT_UINT64")
+#undef FT_INT64
+#undef FT_UINT64
+
 BEGIN_NAMESPACE_LZ
 #include "bits/Util.h"
 #include "bits/FieldDef.h"
@@ -50,9 +57,13 @@ public:
 	//			return self.recordSets[index];
 	//		}
 
-	RecordSet& operator[](int index) { return recordSets[index]; }
+	RecordSet& operator[](int index) {
+		if(index < 0 || index >= recordSets.GetCount())
+			throw std::out_of_range("Record set not found");
+		return recordSets[index];
+	}
 
-	const RecordSet& operator[](int index) const { return recordSets[index]; }
+	const RecordSet& operator[](int index) const { return const_cast<DataSet&>(*this)[index]; }
 
 	RecordSet& operator[](const char* name) { return (*this)[IndexOf(name)]; }
 
@@ -110,5 +121,8 @@ private:
 };
 
 END_NAMESPACE
+
+#pragma pop_macro("FT_UINT64")
+#pragma pop_macro("FT_INT64")
 
 #endif

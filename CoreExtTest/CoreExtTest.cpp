@@ -57,10 +57,10 @@ TEST(CoreExt, PtrAsIntIncDec)
 
 TEST(CoreExt, PtrAsIntAddSubstract)
 {
-    int a[5];
+    int a[5] = {0, 1, 2, 3, 4};
 
     lz::ptr_as_int p(a);
-    EXPECT_EQ(a, static_cast<int* const>(p));
+    EXPECT_EQ(a, static_cast<int*>(p));
     EXPECT_EQ(a[1], *(p += sizeof(int)));
     EXPECT_EQ(a[0], *(p -= sizeof(int)));
     EXPECT_EQ(a[3], *(p + sizeof(int) * 3));
@@ -83,10 +83,11 @@ TEST(CoreExt, PtrAsIntBitwise)
 TEST(CoreExt, IntOfSize)
 {
     EXPECT_EQ(sizeof(lz::IntOfSize<4>), 4);
-    if constexpr (sizeof(int) == sizeof(long))
+    if constexpr (sizeof(int) == sizeof(long)) {
         EXPECT_EQ(typeid(lz::TrimIntegral<int>), typeid(lz::TrimIntegral<long>));
-    else if constexpr (sizeof(long) == sizeof(long long))
+    } else if constexpr (sizeof(long) == sizeof(long long)) {
         EXPECT_EQ(typeid(lz::TrimIntegral<long>), typeid(lz::TrimIntegral<long long>));
+    }
 }
 
 namespace detail {
@@ -95,7 +96,7 @@ struct E {
     {
     }
 };
-void DoPostRelocationAdjustment(E* obj) noexcept
+void DoPostRelocationAdjustment(E*) noexcept
 {
 }
 
@@ -149,7 +150,7 @@ TEST(CoreExt, Relocatable)
     EXPECT_TRUE(relocatable<F>);
     struct U {
         U() {};
-        U(const U& s) {};
+        U(const U&) {};
         void DoPostRelocationAdjustment(const U*) noexcept
         {
         }
@@ -173,7 +174,7 @@ TEST(CoreExtTest, VectorBasics)
 {
     using namespace lz;
     for (unsigned i = 1; i < 100; ++i) {
-        lz::vcore<4> core;
+        lz::vcore<4> core{};
         core.alloced = i;
         for (int j = 0; j < 80; ++j) {
             auto old = core.alloced;
@@ -278,14 +279,10 @@ TEST(CoreExtTest, VectorConstructNValue)
 {
     using namespace lz;
 
-    vector<VectorConstructNValueD> vd; // default constructed vector is equivalent to raw memeory
-
-    try {
-        VectorConstructNValueD d;
-        new (&vd) lz::vector<VectorConstructNValueD>(5000, d);
-    } catch (...) {
-        EXPECT_EQ(vd.size(), 10);
-    }
+    VectorConstructNValueD::i = 0;
+    VectorConstructNValueD d;
+    EXPECT_THROW((vector<VectorConstructNValueD>(5000, d)), int);
+    EXPECT_EQ(VectorConstructNValueD::i, 11);
 }
 TEST(CoreExtTest, VectorReserve)
 {
@@ -322,16 +319,19 @@ TEST(CoreExtTest, VectorCopy)
     using lz::vector;
 
     vector<int> vi(1000u);
+    for (size_t i = 0; i < vi.size(); ++i)
+        vi[i] = int(i);
     vector<int> vj(vi);
 
     EXPECT_EQ(vi.size(), vj.size());
-    for (int i = 0; i < vi.size(); ++i)
-        EXPECT_EQ(vi[0], vj[0]);
+    for (size_t i = 0; i < vi.size(); ++i)
+        EXPECT_EQ(vi[i], vj[i]);
     vector<int> vk(std::move(vi));
     EXPECT_TRUE(vi.empty());
     EXPECT_EQ(vi.data(), nullptr);
-    for (int i = 0; i < vi.size(); ++i)
-        EXPECT_EQ(vj[0], vk[0]);
+    ASSERT_EQ(vj.size(), vk.size());
+    for (size_t i = 0; i < vk.size(); ++i)
+        EXPECT_EQ(vj[i], vk[i]);
 }
 
 TEST(CoreExtTest, VectorPopBack)
@@ -445,4 +445,29 @@ TEST(CoreExtTest, VectorSimpleRelocateInsert)
     }
 
     DUMP(relocatable<std::string>);
+}
+
+TEST(CoreExtTest, InsertAtOffsetAndAppendAliasedElement)
+{
+    lz::vector<int> v;
+    v.reserve(8);
+    v.push_back(1);
+    v.push_back(3);
+    EXPECT_EQ(*v.insert(v.begin() + 1, 2), 2);
+    EXPECT_EQ(v[2], 3);
+    while (v.size() < v.capacity())
+        v.push_back(4);
+    v.push_back(v[1]);
+    const auto& view = v;
+    EXPECT_EQ(view.at(1), 2);
+    EXPECT_EQ(*view.rbegin(), 2);
+    EXPECT_THROW(view.at(view.size()), std::out_of_range);
+    int extra[] = {5, 6};
+    v.insert(v.begin() + 2, extra, extra + 2);
+    EXPECT_EQ(v[2], 5);
+    EXPECT_EQ(v[3], 6);
+    EXPECT_EQ(v[4], 3);
+    v.clear();
+    v.shrink_to_fit();
+    EXPECT_EQ(v.begin(), v.end());
 }

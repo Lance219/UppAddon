@@ -27,15 +27,18 @@ struct MyApp :  WithMainLayout<TopWindow>
 		CtrlLayout(ctrl);
 		CtrlLayout(coord);
 		CtrlLayout(layout);
+		tab.Add(accounts, t_("Tree grid"));
 		tab.Add(fs,t_("Apple Income Statement"));
 		tab.Add(ctrl,"Ctrls Layout");
 		tab.Add(coord, t_("Coordinate Translation"));
 		tab.Add(layout, t_("More Controls"));
+		accounts.SizePos();
 		fs.SizePos();
 		ctrl.SizePos();
 		layout.SizePos();
 		coord.SizePos();
 
+		InitAccounts();
 		AppleFS();
 		InitCtrlTab();
 		InitLayoutTab();
@@ -66,11 +69,13 @@ struct MyApp :  WithMainLayout<TopWindow>
 	
 	bool PaintCell(CellPainter& info);
 	
+	void InitAccounts();
 	void AppleFS();
 	void InitCtrlTab();
 	void InitLayoutTab();
 	
 public:
+	GridEz accounts;
 	GridEz fs;
 	WithGridEzLayout<Ctrl> ctrl;
 	WithCoordinateTranslationLayout<Ctrl> coord;
@@ -100,6 +105,43 @@ GUI_APP_MAIN
 }
 
 static String Format(double number, unsigned decimal, const char * zeroAs="");
+
+void MyApp::InitAccounts()
+{
+	auto& g = accounts;
+	g.TreeColumn().FitColumns().NoBorders().DefaultRowHeight(DPI(34))
+		.Font(StdFont().Height(DPI(16))).PaddingLeft(DPI(8)).PaddingRight(DPI(18));
+	g.AddColumn(DPI(340)).ScaleWeight(52);
+	for(int i = 0; i < 3; ++i)
+		g.AddColumn(DPI(140)).HorzAlign(ALIGN_RIGHT).ScaleWeight(16);
+
+	g.AddHeightedRow(DPI(42), "Account (USD)"_z, "Jan 2026"_z, "Feb 2026"_z, "Mar 2026"_z);
+	g.SetFixedTopRowCount(1);
+	g.AddRow("Revenue"_z, "120,000"_z, "135,000"_z, "150,000"_z);
+	g.AddRow("Subscriptions"_z, "96,000"_z, "108,000"_z, "123,000"_z).Level(1);
+	g.AddRow("Services"_z, "24,000"_z, "27,000"_z, "27,000"_z).Level(1);
+	g.AddRow("Operating expenses"_z, "82,500"_z, "89,000"_z, "95,000"_z);
+	g.AddRow("Payroll"_z, "60,000"_z, "64,000"_z, "68,000"_z).Level(1);
+	g.AddRow("Salaries"_z, "50,000"_z, "53,000"_z, "56,000"_z).Level(2);
+	g.AddRow("Benefits"_z, "10,000"_z, "11,000"_z, "12,000"_z).Level(2);
+	g.AddRow("Facilities"_z, "12,500"_z, "13,000"_z, "13,000"_z).Level(1);
+	g.AddRow("Rent"_z, "10,000"_z, "10,000"_z, "10,000"_z).Level(2);
+	g.AddRow("Utilities"_z, "2,500"_z, "3,000"_z, "3,000"_z).Level(2);
+	g.AddRow("Marketing"_z, "10,000"_z, "12,000"_z, "14,000"_z).Level(1);
+	g.AddHeightedRow(DPI(42), "Operating profit"_z, "37,500"_z, "46,000"_z, "55,000"_z);
+	g.SetFixedBottomRowCount(1);
+
+	g.WhenPaintingCell << [&g](CellPainter& cell) {
+		if(g.IsFixedRow(cell.row))
+			cell.Bold(tribool::Yes).PaddingLeft(DPI(18));
+		else if(g.HasChildren(cell.row)) {
+			cell.Bold(tribool::Yes);
+			if(g[cell.row].Level() == 0 && !g.IsCurRow(cell.row))
+				cell.Paper(Blend(SColorPaper(), SColorHighlight(), 24));
+		}
+		return false;
+	};
+}
 
 void MyApp::AppleFS()
 {
@@ -274,12 +316,12 @@ void MyApp::InitCtrlTab()
 			.NoFitColumns()
 			.HighlightCurRow(false);
 		
-	auto& c = g.AddColumn(200);
+	g.AddColumn(200);
 	g.AddColumn(200);
 	g.AddColumn(200);
 	g.AddColumn(200);
 	g.AddRow(); // an empty row
-	GridEz::Row& r=g.AddRow("Hello"_z, &edit, "World"_z,nullptr);// row 1
+	g.AddRow("Hello"_z, &edit, "World"_z,nullptr);// row 1
 	GridEz::Row& s=g.AddRow("Name"_z,nullptr,"Age"_z); // row 2
 	s.At(1).Create<EditInt>().SetFrame(NullFrame()).SetData(156);
 	s.At(3).Create<EditDouble>().SetData(100.35);
@@ -307,7 +349,7 @@ void MyApp::InitCtrlTab()
 //static void fillfonts(DropList& face)
 //{
 //	struct DisplayFace : public Display {
-//		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword style) const {
+//		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword) const {
 //			int ii = q;
 //			Font fnt = StdFont();
 //			if(!(Font::GetFaceInfo(ii) & Font::SPECIAL))
@@ -329,7 +371,7 @@ void MyApp::InitCtrlTab()
 static void fillfonts(DropList& face)
 {
 	struct DisplayFace : public Display {
-		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword style) const {
+		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword) const {
 			int ii = q;
 			Font fnt = StdFont();
 			if(!(Font::GetFaceInfo(ii) & Font::SPECIAL))

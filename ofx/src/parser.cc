@@ -36,7 +36,7 @@ bool Parser::Parse(Parser::Input& in, Parser::Info& info)
 // i.e. the skipped whitespace is not restored, otherwise the input
 // can be used to test for another tag, etc.
 //
-bool Parser::ReadTag(Input& in, Info& info, const char * tag)
+bool Parser::ReadTag(Input& in, Info&, const char * tag)
 {
 	assert(IndexOfTag(tag)!=-1);
 	if(in.skip_spaces()!='<')
@@ -45,7 +45,8 @@ bool Parser::ReadTag(Input& in, Info& info, const char * tag)
 	}
 	auto pos = in.tellg();
 	in.advance(); // read pass '<'
-	int i=0, c;
+	size_t i=0;
+	int c;
 	auto taglen = std::string_view(tag).length();
 	while( i<taglen && (c=in.peek())==tag[i])
 	{
@@ -62,7 +63,7 @@ bool Parser::ReadTag(Input& in, Info& info, const char * tag)
 // return -1 on invalid tag
 //        [0, tag_count), an open tag with return value as the index
 //        other negative value 'r', an close tag with '-r+2' as the index
-int  Parser::ReadTag(Input& in, Info& info)
+int  Parser::ReadTag(Input& in, Info&)
 {
 	std::string tag;
 	bool close = false;
@@ -92,7 +93,7 @@ int  Parser::ReadTag(Input& in, Info& info)
 // for now, we skip this segment. 
 // DTSERVER, FID may be interesting to have
 //
-bool Parser::ReadSignOnMsgSRSV1(Input& in, Info& info)
+bool Parser::ReadSignOnMsgSRSV1(Input& in, Info&)
 {
 	return SkipToTag(in, "SIGNONMSGSRSV1", true);
 }
@@ -115,7 +116,6 @@ std::string Parser::ReadValue(Input& in, bool oneline)
 //
 bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
 {
-	int c;
 	Enter _(false);
 	if( !SkipToTag(in, "CURDEF") )
 	{
@@ -180,7 +180,7 @@ bool Parser::SkipToTag(Input& in, const char * tag, bool close)
 			{
 				continue;
 			}
-			int i = 0;
+			size_t i = 0;
 			while( i<std::string_view(tag).length() && (c=in.read())==tag[i] )
 			{
 				++i;
@@ -252,7 +252,6 @@ bool Parser::ReadSTMTTRN(Input& in, Info& info)
 
 bool Parser::ParseSGML(Input& in, Info& info)
 {
-	int c;
 	Enter _(true);
 	
 	if(!ReadTag(in, info, "OFX")){
@@ -356,11 +355,11 @@ bool Parser::ReadHeader(Input& in, Info& info)
 	};
 	
 	RecordSet hdr;
-	for(int i = 0; i<sizeof indexes/sizeof indexes[0]; ++i)
+	for(int i = 0; i<int(std::size(indexes)); ++i)
 		hdr.AddField(keys[indexes[i]], FT_STRING);
 	hdr.PhysicalLayout().Append();
 	
-	for(int i = 0; i<sizeof indexes/sizeof indexes[0]; ++i){
+	for(int i = 0; i<int(std::size(indexes)); ++i){
 		if(!ReadKeyValue(in, indexes[i], value))
 			return false;
 		hdr(i).Set(value.c_str());

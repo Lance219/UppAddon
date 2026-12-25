@@ -19,7 +19,7 @@ public:
 	void SetData(const Value& value)override;
 	Value GetData()const override;
 	void Updated()override;
-	void LeftDouble(Point p, dword keyflags)override{ WhenLeftDouble(); }
+	void LeftDouble(Point, dword)override{ WhenLeftDouble(); }
 
 	void SetKeyValue(const Value&key, const Value& value);
 

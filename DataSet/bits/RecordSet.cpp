@@ -19,7 +19,10 @@ BEGIN_NAMESPACE_LZ
 
 void RecordSet::Sort(const Vector<int>& by)
 {
-	if(by.IsEmpty())
+	for(int key : by)
+		if(key == 0 || key > GetFieldCount() || key < -GetFieldCount())
+			throw std::out_of_range("Sort fields are one-based");
+	if(by.IsEmpty() || recordCount < 2)
 		return;
 
 	Upp::Sort(*this, [&, this](const Record& lhs, const Record& rhs){
@@ -48,7 +51,10 @@ void RecordSet::Sort(const Vector<int>& by)
 	
 			else {
 				// both are non-null
-				comp = compare(l.GetFieldDef().GetFieldType(), l.location(), r.location());
+				if(l.GetFieldDef().GetFieldType() == FT_BIT)
+					comp = int(l.Get<bit>()) - int(r.Get<bit>());
+				else
+					comp = compare(l.GetFieldDef().GetFieldType(), l.location(), r.location());
 			}
 	
 			if(desc)
@@ -67,7 +73,20 @@ void RecordSet::Sort(const Vector<int>& by)
 
 Vector<int> RecordSet::ParseSortBy ( const char * sortby)
 {
-	return Vector<int>();
+	Vector<int> fields;
+	if(!sortby)
+		return fields;
+	for(String field : Upp::Split(sortby, ',')) {
+		field = Upp::TrimBoth(field);
+		bool descending = field.StartsWith("-");
+		if(descending || field.StartsWith("+"))
+			field = Upp::TrimBoth(field.Mid(1));
+		int i = GetFieldIndex(field);
+		if(i < 0)
+			throw std::invalid_argument("Unknown sort field");
+		fields.Add(descending ? -i - 1 : i + 1);
+	}
+	return fields;
 }
 
 
@@ -100,19 +119,15 @@ const void* FieldDef::FieldValue::DoGet() const
 
 void FieldDef::FieldValue::SetNull()
 {
-	if(!IsNull()) {
-		switch(fldDef->tid) {
-
-		case FT_STRING:
-			reinterpret_cast<String*>(location())->~String();
-#ifdef _DEBUG
-			memset(location(), 0, sizeof(String));
-#endif
-		default:;
-		}
-
-		MarkAsNotSet();
+	if(!fldDef->IsNullable() || IsNull())
+		return;
+	switch(fldDef->tid) {
+	case FT_STRING: reinterpret_cast<String*>(location())->Clear(); break;
+	case FT_BLOB: *reinterpret_cast<Blob*>(location()) = Blob(); break;
+	case FT_VALUE: *reinterpret_cast<Value*>(location()) = Null; break;
+	default: break;
 	}
+	MarkAsNotSet();
 }
 
 // the case when inTid==FT_PCHAR has been taken care of elsewhere
@@ -709,9 +724,9 @@ static Time	ReadOfxTimeValue(const char * ofxtime)
 {
 	auto readint=[](const char *& beg, int len, int& v)
 	{
-		auto r = std::from_chars(beg, beg+len, v).ec != std::errc::invalid_argument;
+		auto r = std::from_chars(beg, beg + len, v);
 		beg += len;
-		return r;
+		return r.ec == std::errc{} && r.ptr == beg;
 	};
 	std::string_view s{ofxtime};
 	
@@ -722,14 +737,16 @@ static Time	ReadOfxTimeValue(const char * ofxtime)
 
 	if(auto v = s.find_first_of(". [\n"); v!=s.npos)
 		s.remove_suffix(s.size()-v);
-	if(s.length()!=14)
+	if(s.length()!=14 || s.find_first_not_of("0123456789") != s.npos)
 		return Null;
 	
 	int y,m,d,h,min,sec;
 	const char * p= s.data();
-	return readint(p,4,y) && readint(p,2,m) && readint(p,2,d) &&
-		readint(p,2,h) && readint(p,2,min) && readint(p,2,sec) ?
-		Time(y,m,d,h,min,sec) : Null;
+	if(!readint(p,4,y) || !readint(p,2,m) || !readint(p,2,d) ||
+	   !readint(p,2,h) || !readint(p,2,min) || !readint(p,2,sec))
+		return Null;
+	Time t(y,m,d,h,min,sec);
+	return t.IsValid() ? t : Time(Null);
 	
 }
 
@@ -888,8 +905,6 @@ void FieldDef::FieldValue::DoSet(const void* data, FieldTypeId inTid)
 	else {
 		dest = const_cast<void*>(DoGet());
 
-		if(tid == FT_STRING && IsNull())
-			new (dest) String();
 	}
 
 	SetData0(dest, tid, data, inTid);
@@ -920,272 +935,134 @@ void FieldDef::FieldValue::dumpflags()
 #endif
 }
 
+RecordSet& RecordSet::Reserve(size_t count)
+{
+	if(count <= size_t(capacity))
+		return *this;
+	const size_t size = RecordSize();
+	if(!size)
+		throw std::logic_error("A physical record layout is required");
+	if(count > INT_MAX || count > SIZE_MAX / size)
+		throw std::length_error("Too many records");
+
+	char* p = new char[count * size];
+	if(recordCount)
+		memcpy(p, data, size_t(recordCount) * size);
+	delete[] data;
+	data = p;
+	capacity = int(count);
+	return *this;
+}
+
 RecordSet& RecordSet::AppendRecord()
 {
-	int rec_size = recordDef.GetRecordSize();
-	//	RLOG("In AppendRecord()");
-	//	RDUMP(recordDef.GetRecordSize());
-
-	if(recordCount >= capacity) {
-		int new_cap = capacity * 2;
-
-		if(new_cap < 10)
-			new_cap = 10;
-
-		//		RLOG("1");
-		char* p = new char[new_cap * rec_size];
-//		RLOG("Newly alocated void*data");
-//		RDUMP((void*)p);
-
-//		RDUMP(new_cap*rec_size);
-#ifdef _DEBUG
-		memset(p, 0, new_cap * rec_size);
-
-#endif
-		//		RLOG("2");
-		//
-		memcpy(p, data, capacity * rec_size);
-
-		//		RLOG("3");
-		delete[] data;
-		//		RLOG("4");
-		data = p;
-
-		capacity = new_cap;
+	if(recordCount == capacity)
+		Reserve(capacity ? size_t(capacity) * 2 : 10);
+	char* base = data + size_t(recordCount) * RecordSize();
+	memset(base, 0, RecordSize());
+	for(int i = 0; i < GetFieldCount(); ++i) {
+		const FieldDef& f = recordDef.GetFieldDef(i);
+		switch(f.tid) {
+		case FT_STRING: new(base + f.start) String(); break;
+		case FT_BLOB: new(base + f.start) Blob(); break;
+		case FT_VALUE: new(base + f.start) Value(); break;
+		default: break;
+		}
 	}
-
-	//	RLOG("5");
-	// initialize newly appended record
-	memset(data + recordCount * rec_size, 0, rec_size);
-
 	curRecord = recordCount++;
-
 	return *this;
+}
+
+void RecordSet::DestroyRows(int first, int end)
+{
+	for(int i = 0; i < GetFieldCount(); ++i) {
+		const FieldDef& f = recordDef.GetFieldDef(i);
+		if(f.tid != FT_STRING && f.tid != FT_BLOB && f.tid != FT_VALUE)
+			continue;
+		for(int j = first; j < end; ++j) {
+			char* field = data + size_t(j) * RecordSize() + f.start;
+			switch(f.tid) {
+			case FT_STRING: reinterpret_cast<String*>(field)->~String(); break;
+			case FT_BLOB: reinterpret_cast<Blob*>(field)->~Blob(); break;
+			case FT_VALUE: reinterpret_cast<Value*>(field)->~Value(); break;
+			default: break;
+			}
+		}
+	}
 }
 
 RecordSet& RecordSet::Erase(int i)
 {
-	FieldValue fv(nullptr, nullptr);
+	return Erase(i, i);
+}
 
-	for(int j = 0; j < GetFieldCount(); ++j) {
-		fv.fldDef = &GetRecordDef().GetFieldDef(j);
-
-		switch(fv.fldDef->tid) {
-
-		default:
-			continue;
-
-		case FT_STRING:
-
-		case FT_BLOB:
-			fv.base = const_cast<char*>(GetRowBase(i));
-			fv.SetNull();
-		}
-
-		//			{
-		//
-		//				for(auto r=Begin(); !(r==End()); ++r)
-		//				{
-		//					fv.base=r.base;
-		//					fv.SetNull();
-		//				}
-		//				break;
-		//			}
-		//
-		//		}
-	}
-
-	size_t recordSize = recordDef.GetRecordSize();
-
-	memmove(const_cast<char*>(GetRowBase(i)), GetRowBase(i + 1),
-	        (recordCount - i - 1) * recordSize);
-	memset(const_cast<char*>(GetRowBase(recordCount - 1)), 0, recordSize);
-	--recordCount;
-
-	if(curRecord >= recordCount && curRecord != 0)
-		--curRecord;
-
+RecordSet& RecordSet::Erase(int first, int last)
+{
+	first = Upp::max(0, first);
+	last = Upp::min(last, recordCount - 1);
+	if(last < first)
+		return *this;
+	DestroyRows(first, last + 1);
+	const size_t size = RecordSize();
+	if(last + 1 < recordCount)
+		memmove(data + size_t(first) * size, GetRowBase(last + 1), (recordCount - last - 1) * size);
+	recordCount -= last - first + 1;
+	curRecord = recordCount ? Upp::min(curRecord, recordCount - 1) : 0;
 	return *this;
 }
 
-RecordSet& RecordSet::Erase(int i, int j)
+RecordSet& RecordSet::Erase(const Vector<int>& rows)
 {
-	if(i < 0)
-		i = 0;
-
-	if(j >= (int)recordCount)
-		j = (int)recordCount - 1;
-
-	if(j < i)
+	if(rows.IsEmpty())
+		return *this;
+	Vector<int> sorted;
+	for(int i : rows)
+		if(i >= 0 && i < recordCount)
+			sorted.Add(i);
+	Upp::Sort(sorted);
+	if(sorted.IsEmpty())
 		return *this;
 
-	FieldValue fv(nullptr, nullptr);
-
-	for(int k = 0; k < GetFieldCount(); ++k) {
-		fv.fldDef = &GetRecordDef().GetFieldDef(k);
-
-		switch(fv.fldDef->tid) {
-
-		default:
-			continue;
-
-		case FT_STRING:
-
-		case FT_BLOB:
-
-			for(int r = i; r <= j; ++r) {
-				fv.base = const_cast<char*>(GetRowBase(r));
-				fv.SetNull();
-			}
-		}
+	// Compact runs of surviving records. U++ strings and values are relocatable.
+	const size_t size = RecordSize();
+	int dest = sorted[0], src = dest;
+	for(int i : sorted) {
+		if(i < src)
+			continue; // duplicate
+		if(dest != src && i > src)
+			memmove(data + size_t(dest) * size, GetRowBase(src), (i - src) * size);
+		dest += i - src;
+		DestroyRows(i, i + 1);
+		src = i + 1;
 	}
-
-	size_t recordSize = recordDef.GetRecordSize();
-
-	int cnt = j - i + 1;
-
-	if(j != recordCount - 1)
-		memmove(const_cast<char*>(GetRowBase(i)), GetRowBase(j + 1),
-		        (recordCount - j - 1) * recordSize);
-
-	memset(const_cast<char*>(GetRowBase(recordCount - cnt)), 0, recordSize * cnt);
-
-	recordCount -= cnt;
-
-	if(curRecord >= recordCount && curRecord != 0)
-		curRecord = recordCount - 1;
-
-	return *this;
-}
-
-RecordSet& RecordSet::Erase(const Vector<int>& v)
-{
-	if(v.IsEmpty())
-		return *this;
-
-	// Sort(v.Begin(), v.End());
-
-	FieldValue fv(nullptr, nullptr);
-
-	for(int k = 0; k < GetFieldCount(); ++k) {
-		fv.fldDef = &GetRecordDef().GetFieldDef(k);
-
-		switch(fv.fldDef->tid) {
-
-		default:
-			continue;
-
-		case FT_STRING:
-
-		case FT_BLOB:
-
-			for(int i = 0; i < v.GetCount(); ++i) {
-				fv.base = const_cast<char*>(GetRowBase(v[i]));
-				fv.SetNull();
-			}
-		}
-	}
-
-	size_t recordSize = recordDef.GetRecordSize();
-
-	int i = v[0];
-	char* dest = const_cast<char*>(GetRowBase(i));
-	// const char * src;
-	++i;
-
-	for(int r = 1; r < v.GetCount(); ++r) {
-		ASSERT(i <= v[r] && v[r] < (int)recordCount);
-
-		if(i != v[r]) {
-			int cnt = int(GetRowBase(v[r]) - GetRowBase(i));
-			memmove(dest, GetRowBase(i), cnt);
-			dest += cnt;
-			i = v[r];
-		}
-
-		++i;
-	}
-
-	if(i < (int)recordCount) {
-		int cnt = int((recordCount - i + 1) * recordSize);
-		memmove(dest, GetRowBase(i), cnt);
-		dest += cnt;
-	}
-
-	memset(dest, 0, const_cast<char*>(GetRowBase(recordCount)) - dest);
-
-	recordCount -= v.GetCount();
-
-	if(curRecord >= recordCount && curRecord != 0)
-		curRecord = recordCount - 1;
-
+	if(src < recordCount)
+		memmove(data + size_t(dest) * size, GetRowBase(src), (recordCount - src) * size);
+	recordCount = dest + (recordCount - src);
+	curRecord = recordCount ? Upp::min(curRecord, recordCount - 1) : 0;
 	return *this;
 }
 
 RecordSet& RecordSet::EraseAll()
 {
-	Erase(0, int(recordCount - 1));
-	return *this;
+	return Erase(0, recordCount - 1);
 }
 
-RecordSet& RecordSet::Reserve(size_t count)
+void RecordSet::ResetEmptyStorage()
 {
-	throw "Not yet implemented";
-	return *this;
-	//	size_t rec_size=recordDef.GetRecordSize();
-	//	if(count>capacity)
-	//	{
-	//		//size_t new_cap=static_cast<size_t>(capacity*2);
-	//		//if(new_cap<10)
-	//		//	new_cap=10;
-	//		char * p=new char[count*rec_size];
-	// #ifdef _DEBUG
-	//		memset(p, 0, new_cap*rec_size);
-	// #endif
-	//
-	//		memcpy(p, data, capacity*rec_size);
-	//		delete [] data;
-	//		data=p;
-	//		capacity=new_cap;
-	//	}
-	//	// initialize newly appended record
-	//	memset(data+recordCount*rec_size,0, rec_size);
-	//
-	//	curRecord=recordCount++;
+	ASSERT(!recordCount);
+	delete[] data;
+	data = nullptr;
+	capacity = 0;
 }
 
 void RecordSet::Clear()
 {
-	this->~RecordSet();
-	new (this) RecordSet();
+	*this = RecordSet();
 }
 
 RecordSet::~RecordSet()
 {
-	FieldValue fv(NULL, NULL);
-
-	for(int i = 0; i < GetFieldCount(); ++i) {
-		fv.fldDef = &GetRecordDef().GetFieldDef(i);
-
-		switch(fv.fldDef->tid) {
-
-		default:
-			continue;
-
-		case FT_STRING:
-
-		case FT_BLOB: {
-
-			for(auto r = Begin(); r != End(); ++r) {
-				fv.base = r.base;
-				fv.SetNull();
-			}
-
-			break;
-		}
-		}
-	}
-
+	DestroyRows(0, recordCount);
 	delete[] data;
 }
 
@@ -1197,6 +1074,7 @@ RecordSet& RecordSet::SetRecordDef(const RecordDef& rdf)
 	}
 
 	else {
+		ResetEmptyStorage();
 		recordDef = rdf;
 	}
 
@@ -1212,6 +1090,7 @@ RecordSet& RecordSet::SetRecordDef(RecordDef&& rdf)
 
 	else {
 		// LOG("RecordSet::SetRecordDef(RecordDef&&)");
+		ResetEmptyStorage();
 		recordDef = std::move(rdf);
 	}
 
@@ -1226,6 +1105,7 @@ RecordSet& RecordSet::AppendRecordDef(const RecordDef& rdf)
 	}
 
 	else {
+		ResetEmptyStorage();
 		recordDef.AppendRecordDef(rdf);
 	}
 
@@ -1234,11 +1114,11 @@ RecordSet& RecordSet::AppendRecordDef(const RecordDef& rdf)
 
 void RecordSet::DoSwapRecord(RecordSet::Iterator i, RecordSet::Iterator j)
 {
-	ASSERT(i.rdef == j.rdef && i.rdef != NULL);
-	char* p = (char*)i.base;
-	char* q = (char*)j.base;
+	ASSERT(i.row.rdef == j.row.rdef && i.row.rdef != NULL);
+	char* p = (char*)i.row.base;
+	char* q = (char*)j.row.base;
 
-	for(; p < (char*)i.base + i.rdef->GetRecordSize(); ++p, ++q)
+	for(; p < (char*)i.row.base + i.row.rdef->GetRecordSize(); ++p, ++q)
 		Swap(*p, *q);
 }
 

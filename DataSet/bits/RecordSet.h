@@ -22,35 +22,29 @@ class RecordSet
 			name[0] = '\0';
 		}
 
-		RecordSet ( RecordSet && rs )
+		RecordSet(RecordSet&& rs) noexcept
+			: recordDef(std::move(rs.recordDef)), data(rs.data), recordCount(rs.recordCount),
+			  capacity(rs.capacity), curRecord(rs.curRecord)
 		{
-
-			struct s
-			{
-				char buff[sizeof ( RecordSet ) ];
-			};
-			memcpy((void*)this, &rs, sizeof(*this));
-			new(&rs)RecordSet;
-//			data = nullptr;
-//			std::swap ( * ( s* ) this, * ( s* ) &rs );
+			SetName(rs.GetName());
+			rs.data = nullptr;
+			rs.recordCount = rs.capacity = rs.curRecord = 0;
+			rs.name[0] = 0;
 		}
 
-		RecordSet& operator= ( RecordSet && rs )
+		RecordSet& operator=(RecordSet&& rs) noexcept
 		{
-
-			struct s
-			{
-				char buff[sizeof ( rs ) ];
-			};
-
-			std::swap ( * ( s* ) this, * ( s* ) &rs );
+			if(this != &rs) {
+				this->~RecordSet();
+				new(this) RecordSet(std::move(rs));
+			}
 			return *this;
 		}
 
-
-		RecordSet& SetName ( const char * name )
+		RecordSet& SetName(const char *s)
 		{
-			strncpy ( this->name, name, max_name_len );
+			if(s != name)
+				snprintf(name, sizeof(name), "%.*s", int(max_name_len), s ? s : "");
 			return *this;
 		}
 
@@ -61,7 +55,7 @@ class RecordSet
 
 		const char * GetRowBase ( size_t row ) const
 		{
-			return data + row*GetRecordDef().GetRecordSize();
+			return data ? data + row * RecordSize() : nullptr;
 		}
 
 		auto GetFieldIndex(const char * fldName)const
@@ -94,9 +88,9 @@ class RecordSet
 
 			s << "\n---------------------------------\n";
 
-			for ( size_t i = 0; i < RecordCount(); ++i )
+			for ( int i = 0; i < RecordCount(); ++i )
 			{
-				for ( size_t j = 0; j < recordDef.GetFieldCount(); ++j )
+				for ( int j = 0; j < recordDef.GetFieldCount(); ++j )
 				{
 					String t;
 
@@ -134,6 +128,9 @@ class RecordSet
 
 		RecordSet& PhysicalLayout()
 		{
+			if(recordCount)
+				throw std::logic_error("Cannot change a populated record layout");
+			ResetEmptyStorage();
 			recordDef.PhysicalLayout();
 			return *this;
 		}
@@ -146,8 +143,7 @@ class RecordSet
 		void Sort ( const Vector<int>& fields );
 		void Sort ( const char * sortby)
 		{
-			Vector<int> by = ParseSortBy(sortby);
-			Sort(sortby);
+			Sort(ParseSortBy(sortby));
 		}
 //		template <typename...Ts>
 //		void Sort(Ts... args)
@@ -181,7 +177,7 @@ class RecordSet
 
 		void Last()
 		{
-			curRecord = recordCount - 1;
+			curRecord = recordCount ? recordCount - 1 : 0;
 		}
 
 		void Next()
@@ -201,7 +197,7 @@ class RecordSet
 			if ( recNo > recordCount )[[unlikely]]
 				recNo = recordCount;
 
-			curRecord = recNo;
+			curRecord = recNo < -1 ? -1 : recNo;
 		}
 
 		bool Eof() const
@@ -245,8 +241,7 @@ class RecordSet
 
 		FieldValue operator() ( int fieldIndex )
 		{
-			return FieldValue ( &GetRecordDef().GetFieldDef ( fieldIndex ),
-								const_cast<char*> ( GetRowBase ( curRecord ) ) );
+			return (*this)(curRecord, fieldIndex);
 		}
 
 		FieldValue operator[] ( const char* fieldName )
@@ -268,6 +263,8 @@ class RecordSet
 
 		FieldValue operator() ( size_t row, size_t col )
 		{
+			if(row >= size_t(recordCount) || col >= size_t(GetFieldCount()))
+				throw std::out_of_range("Invalid record or field index");
 			return FieldValue ( &GetRecordDef().GetFieldDef ( ( int ) col ),
 								const_cast<char*> ( GetRowBase ( row ) )
 							  );
@@ -285,7 +282,10 @@ class RecordSet
 
 		FieldValue operator() ( size_t row, const char *fldname )
 		{
-			return ( *this ) ( row, GetFieldIndex ( fldname ) );
+			int col = GetFieldIndex(fldname);
+			if(col < 0)
+				throw std::out_of_range("Unknown record set field");
+			return (*this)(row, col);
 		}
 
 
@@ -338,7 +338,7 @@ class RecordSet
 	protected:
 		RecordDef recordDef;
 		char * data; // means void*, simpler to operate on
-		char   name[max_name_len];
+		char   name[max_name_len + 1];
 		int recordCount;
 		int capacity;
 		int curRecord;
@@ -347,6 +347,8 @@ class RecordSet
 		RecordSet& operator= ( const RecordSet& rhs );
 
 		Vector<int> ParseSortBy(const char* sortby);
+		void DestroyRows(int first, int end);
+		void ResetEmptyStorage();
 
 
 	public:
@@ -396,6 +398,8 @@ inline RecordSet::Iterator RecordSet::End() const
 
 inline RecordSet::Record RecordSet::operator[] ( int i )
 {
+	if(i < 0 || i >= recordCount)
+		throw std::out_of_range("Invalid record index");
 	return Record ( &recordDef, const_cast<char*> ( GetRowBase ( i ) ) );
 }
 

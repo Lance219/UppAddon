@@ -7,8 +7,8 @@ class FakeCtrl
 friend FakeCtrl* FocusFakeCtrl();
 
 public:
-	virtual void Paint(Draw& w, Size sz){}
-	virtual void LeftDown(Point p, dword keyflags){}
+	virtual void Paint(Draw&, Size){}
+	virtual void LeftDown(Point, dword){}
 	virtual ~FakeCtrl();
 	
 	void   CancelMyPreedit()                   { /*if(HasFocus()) CancelPreedit();*/ }

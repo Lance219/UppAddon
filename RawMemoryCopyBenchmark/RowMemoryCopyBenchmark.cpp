@@ -7,9 +7,9 @@ const int N = 100000;
 const int M = 3*1024*1024;
 
 struct S{
-    S()noexcept = default;
+    S() noexcept = default;
     S(const S&)noexcept = default;
-    char buff[ M ];
+    char buff[M] = {};
 };
 
 void CheckEqual(S& s, char * buff)
@@ -22,7 +22,11 @@ void CheckEqual(S& s, char * buff)
 
 CONSOLE_APP_MAIN
 {
-    S s;
+    // Keep the two multi-megabyte buffers off the stack.
+    static S s;
+    static char buff[M];
+    for(int i = 0; i < M; ++i)
+        s.buff[i] = char(i % 127);
 
     int64 a = 0, b = 0, c = 0, d = 0, e = 0;
     for(int i = 0; i < N; ++i)
@@ -35,7 +39,6 @@ CONSOLE_APP_MAIN
    		}
         {
             RTIMING("std::vector");
-            char buff[M];
             new(buff)S(s);
             for(int j = 0; j < M; ++j)
                 a += buff[j];
@@ -48,7 +51,6 @@ CONSOLE_APP_MAIN
         }
         {
             RTIMING("Upp::Vector");
-            char buff[M];
             memcpy_t((S*)buff, &s, 1);
             for(int j = 0; j < M; ++j)
                 b += buff[j];
@@ -60,7 +62,6 @@ CONSOLE_APP_MAIN
         }
         {
             RTIMING("lz::vector");
-            char buff[M];
             lz::memcpy_record<sizeof(S)>(buff, &s, 1);
             for(int j = 0; j < M; ++j)
                 c += buff[j];
@@ -74,7 +75,6 @@ CONSOLE_APP_MAIN
         }
         {
             RTIMING("plain memcpy");
-            char buff[M];
             memcpy(buff, &s, M);
             for(int j = 0; j < M; ++j)
                 d += buff[j];

@@ -29,16 +29,16 @@ public:
 	template< class InputIt >
 	constexpr vector( InputIt first, InputIt last/*,
 	                  const _Alloc& alloc = _Alloc()*/ );
-	constexpr vector( const vector& other/*, const _Alloc& alloc*/ )
+	constexpr vector( const vector& other/*, const _Alloc& alloc*/ ) : vector()
 	{
 		reserve(other.size());
 		for( ; core.used < other.size(); ++core.used){
 			new( data()+core.used ) T( other[core.used] );
 		}
 	}
-	constexpr vector( vector&& other ) noexcept{
-		memcpy(this, &other, sizeof(other));
-		memset(&other, 0, sizeof(other) );
+	constexpr vector(vector&& other) noexcept : core(other.core)
+	{
+		other.core = {};
 	}
 
 //	constexpr vector( vector&& other, const _Alloc& alloc );
@@ -59,7 +59,9 @@ public:
 		return data()[ pos ];
 	}
 	constexpr const_reference at( size_type pos ) const{
-	   return const_cast<const_reference>(const_cast<reference>(*this).at(pos));
+		if(pos >= core.used)
+			throw std::out_of_range("vector::at(): index out of range");
+		return data()[pos];
 	}
 	
 	constexpr reference operator[]( size_type pos ){
@@ -78,15 +80,15 @@ public:
 	constexpr T* data() noexcept{ return reinterpret_cast<T*>(core.data); }
 	constexpr const T* data()const noexcept{ return reinterpret_cast<T const*>(core.data); }
 	
-	constexpr iterator begin() noexcept { return &front(); }
-	constexpr const_iterator begin() const noexcept{ return &front(); }
-	constexpr const_iterator cbegin() const noexcept{ return &front(); }
-	constexpr iterator end() noexcept { return (T*)core.end(); }
-	constexpr const_iterator end() const noexcept{ return (const T*)core.end(); }
-	constexpr const_iterator cend() const noexcept{ return (const T*)core.end(); }
+	constexpr iterator begin() noexcept { return data(); }
+	constexpr const_iterator begin() const noexcept{ return data(); }
+	constexpr const_iterator cbegin() const noexcept{ return data(); }
+	constexpr iterator end() noexcept { return core.used ? data() + core.used : data(); }
+	constexpr const_iterator end() const noexcept{ return core.used ? data() + core.used : data(); }
+	constexpr const_iterator cend() const noexcept{ return core.used ? data() + core.used : data(); }
  
 	constexpr reverse_iterator rbegin() noexcept{ return std::reverse_iterator(end()); }
-	constexpr const_reverse_iterator rbegin() const noexcept{ return std::reverse_iterator(end);}
+	constexpr const_reverse_iterator rbegin() const noexcept{ return std::reverse_iterator(end());}
 	constexpr const_reverse_iterator crbegin() const noexcept{ return rbegin(); }
 	constexpr reverse_iterator rend() noexcept{ return std::reverse_iterator(begin()); }
 	constexpr const_reverse_iterator rend() const noexcept{ return std::reverse_iterator(begin());}
@@ -97,16 +99,27 @@ public:
 	constexpr size_type max_size() const noexcept{ return core.max_size; }
 	constexpr void reserve( size_type new_cap );
 	constexpr size_type capacity() const noexcept{ return core.alloced; }
-	constexpr void shrink_to_fit(){ core.shrink_to_fit(); }
+	constexpr void shrink_to_fit() {
+		T* prev = data();
+		const T* end = prev ? prev + core.used : nullptr;
+		if(!core.used) {
+			raw_free(prev);
+			core = {};
+		}
+		else if(core.used < core.alloced && core.ReAlloc(core.used)) {
+			do_relocate_adjust(data(), prev, core.used, prev, end);
+			raw_free(prev);
+		}
+	}
 	
 	constexpr void clear() noexcept;
 	constexpr iterator insert( const_iterator pos, const T& value )
 	{
-		return insert_one(pos, value);
+		return insert_one(data() ? pos - data() : 0, T(value));
 	}
 	constexpr iterator insert( const_iterator pos, T&& value )
 	{
-		return insert_one(pos, std::move(value));
+		return insert_one(data() ? pos - data() : 0, T(std::move(value)));
 	}
 	template< class InputIt >
 	constexpr iterator insert( const_iterator pos, InputIt first, InputIt last );
@@ -146,11 +159,7 @@ public:
 	
 	constexpr void swap( vector& other ) noexcept
 	{
-		char buff[sizeof(other)];
-
-		memcpy(buff, this, sizeof(other));
-		memcpy(this, &other, sizeof(other));
-		memcpy(&other, buff, sizeof(other));
+		std::swap(core, other.core);
 	}
 	
 protected:
@@ -163,8 +172,8 @@ protected:
 		
 	void prepare_insert_one(const_iterator pos);
 	
-	template <class U>
-	constexpr iterator insert_one(const_iterator  pos, U u);
+	template <class... Args>
+	constexpr iterator insert_one(size_type offset, Args&&... args);
 	
 	template< class... Args >
 	constexpr void do_emplace_back( Args&&... args );
@@ -173,16 +182,16 @@ protected:
 
 template <relocatable T>
 constexpr vector<T>::vector( typename vector<T>::size_type count/*,
-	                  const _Alloc& alloc = _Alloc()*/ )
+	                  const _Alloc& alloc = _Alloc()*/ ) : vector()
 {
 	reserve(count);
 	for(; core.used < count; ++core.used)
-		new( data() + core.used ) T;
+		new( data() + core.used ) T();
 }
 
 template <relocatable T>
 constexpr vector<T>::vector( typename vector<T>::size_type count, const T& value/*,
-	                  const _Alloc& alloc = _Alloc()*/ )
+	                  const _Alloc& alloc = _Alloc()*/ ) : vector()
 {
 	reserve(count);
 	for(decltype(count) i=0; i<count; ++i)
@@ -203,63 +212,68 @@ constexpr void vector<T>::reserve( typename vector<T>::size_type new_cap )
 {
 	if( new_cap <= core.alloced)
 		return;
-	T* prev;
-	
-	if constexpr( trait::value != 0 ){
-		prev = data();
-	}
-
-	core.reserve( new_cap );
-
-	do_relocate_adjust(data(), prev, core.used, prev, prev + core.used);
-	
+	const T* prev = data();
+	const T* end = prev ? prev + core.used : nullptr;
+	core.reserve(new_cap);
+	do_relocate_adjust(data(), prev, core.used, prev, end);
 }
 
 template <relocatable T>
 constexpr void vector<T>::clear() noexcept
 {
-	for(int i = 0; i<core.used; ++i){
+	for(size_type i = 0; i<core.used; ++i){
 		(*this)[i].~T();
 	}
 	core.used = 0;
 }
 
 template< relocatable T>
-template <class U>
+template <class... Args>
 constexpr typename vector<T>::iterator
-vector<T>::insert_one(typename vector<T>::const_iterator  pos, U u)
+vector<T>::insert_one(typename vector<T>::size_type rbefore, Args&&... args)
 {
-	auto rbefore = pos - begin(); // # of record before insertion point
-
-	ASSERT( rbefore >= 0 && rbefore <= size() );
-	
-	T * prev = data();
-
-	if( size() == capacity() )[[unlikely]] // insertion will result in `prev` different from `data()`
-	{
-		T * newdata = (T*) raw_alloc ( sizeof(T) * core.NewSize() );
-		try{
-			new( newdata + rbefore ) T ( std::forward<U>(u) );
-		}catch(...){
-			raw_free ( newdata );
+	if(rbefore > size())
+		throw std::out_of_range("Invalid insertion position");
+	T* prev = data();
+	const size_type tail = size() - rbefore;
+	if(size() == capacity()) {
+		if(size() == max_size())
+			throw std::length_error("vector: too many elements");
+		const auto capacity = core.NewSize();
+		T* next = static_cast<T*>(raw_alloc(sizeof(T) * capacity));
+		try {
+			new(next + rbefore) T(std::forward<Args>(args)...);
+		}
+		catch(...) {
+			raw_free(next);
 			throw;
 		}
-		memcpy_record<sizeof(T)>(newdata, data(), rbefore);
-		memcpy_record<sizeof(T)>(newdata + rbefore +1, &*pos, core.used-rbefore);
-		do_relocate_adjust(newdata, data(), rbefore, prev, prev + core.used);
-		do_relocate_adjust(newdata + rbefore +1, &*pos, core.used - rbefore, prev, prev + core.used);
-		core.data = newdata;
-		core.alloced = core.NewSize();
-		raw_free (prev);
-	}else{
-		memmove(const_cast<T*>(&*pos+1), &*pos, (core.used - rbefore)*sizeof(T) ); // make room
-		try{
-			new ( const_cast<T*>(&*pos) + rbefore ) T (std::forward<U>(u));
-		}catch(...){ // restoration
-			memmove( const_cast<T*>(&*pos), &*pos+1, (core.used - rbefore)*sizeof(T) );
+		if(rbefore)
+			memcpy_record<sizeof(T)>(next, prev, rbefore);
+		if(tail)
+			memcpy_record<sizeof(T)>(next + rbefore + 1, prev + rbefore, tail);
+		if(rbefore)
+			do_relocate_adjust(next, prev, rbefore, prev, prev + core.used);
+		if(tail)
+			do_relocate_adjust(next + rbefore + 1, prev + rbefore, tail, prev, prev + core.used);
+		core.data = next;
+		core.alloced = capacity;
+		raw_free(prev);
+	}
+	else {
+		T* at = prev + rbefore;
+		if(tail)
+			memmove(static_cast<void*>(at + 1), at, tail * sizeof(T));
+		try {
+			new(at) T(std::forward<Args>(args)...);
+		}
+		catch(...) {
+			if(tail)
+				memmove(static_cast<void*>(at), at + 1, tail * sizeof(T));
 			throw;
 		}
-		do_relocate_adjust(const_cast<T*>(&*pos)+1, &*pos, core.used - rbefore, prev, prev + core.used);
+		if(tail)
+			do_relocate_adjust(at + 1, at, tail, prev, prev + core.used);
 	}
 	++core.used;
 	return begin() + rbefore;
@@ -269,24 +283,14 @@ template<relocatable T>
 template< class... Args > constexpr void
 vector<T>::do_emplace_back( Args&&... args )
 {
-	using trait = relocate_traits<T>;
-	const T * prev;
-	if constexpr( trait::value != 0 ){
-		prev = data();
+	// Arguments can refer to an element of this vector. Construct the new
+	// value before releasing the old buffer when growing.
+	if(size() == capacity()) {
+		insert_one(size(), std::forward<Args>(args)...);
+		return;
 	}
-	core.push_back();
-	do_relocate_adjust(data(), prev, core.used-1, prev, prev+core.used-1);
-
-	if constexpr ( std::is_nothrow_constructible_v<T, Args...> )
-		new( core.back() )T( std::forward<Args>(args)... );
-	else{
-		try{
-			new( core.back() )T( std::forward<Args>(args)... );
-		}catch(...){
-			--core.used;
-			throw;
-		}
-	}
+	new(data() + core.used) T(std::forward<Args>(args)...);
+	++core.used;
 }
 
 
@@ -378,9 +382,16 @@ template< relocatable T>
 constexpr typename vector<T>::iterator 
 vector<T>::insert( typename vector<T>::const_iterator pos, InputIt first, InputIt last )
 {
-	// to be optimized with iterator_traits<InputIt>::iterator_category
-	// eg. for random access iterator, we can reserve space first.
-	
+	const size_type offset = data() ? pos - data() : 0;
+	vector<T> values;
+	for(; first != last; ++first)
+		values.emplace_back(*first);
+	size_type i = offset;
+	for(auto& value : values) {
+		insert(data() ? data() + i : data(), std::move(value));
+		++i;
+	}
+	return data() ? data() + offset : data();
 }
 
 // `n` consecutive T objects have been moved from memory block pointed by `old`

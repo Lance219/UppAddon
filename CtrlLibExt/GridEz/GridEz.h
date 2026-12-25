@@ -26,7 +26,7 @@ public:
 	bool Key(dword key, int) override;
 
 public:
-	static int const DT_NODATA = 0, DT_EXTERNAL = 1, DT_LOCAL = 2;
+	static constexpr int DT_NODATA = 0, DT_EXTERNAL = 1, DT_LOCAL = 2;
 
 #include "bits/Column.h"
 #include "bits/Row.h"
@@ -46,6 +46,7 @@ public:
 	typedef GridEz Self;
 
 	GridEz();
+	~GridEz() override;
 
 	Column& AddColumn(int width = DEFAULT_COL_WIDTH, int dataColumnId = -1);
 	Column& AddColumn(String name, int width = DEFAULT_COL_WIDTH, int dataColumnId = -1);
@@ -124,6 +125,14 @@ public:
 	GridEz& Close(int row) { return Open(row, false); }
 	GridEz& Toggle(int row) { return Open(row, !IsOpen(row)); }
 
+	bool StartEdit(int row, int col);
+	bool AcceptEdit();
+	void CancelEdit();
+	bool IsEditing() const { return editrow >= 0 && editcol >= 0 && static_cast<Ctrl*>(editctrl) != nullptr; }
+	int GetEditRow() const { return editrow; }
+	int GetEditCol() const { return editcol; }
+	Ctrl* GetEditCtrl() const { return editctrl; }
+
 	GridEz& FitColumns(bool fit = true)
 	{
 		fitcolumns = fit;
@@ -194,14 +203,14 @@ public:
 
 	int GetColWidth(int col_index)
 	{
-		ASSERT(col_index >= 0 && col_index < rows.GetCount());
+		ASSERT(col_index >= 0 && col_index < cols.GetCount());
 		return cols[col_index].Width() == DEFAULT_COL_WIDTH ? defaultcolwidth
 		                                                    : cols[col_index].Width();
 	}
 
 	int GetColFullWidth(int col_index)
 	{
-		ASSERT(col_index >= 0 && col_index < rows.GetCount());
+		ASSERT(col_index >= 0 && col_index < cols.GetCount());
 		return cols[col_index].FullWidth() == DEFAULT_COL_WIDTH ? defaultcolwidth
 		                                                        : cols[col_index].FullWidth();
 	}
@@ -342,6 +351,9 @@ public:
 private:
 	friend struct CellPainter;
 	int treecol = -1;
+	int32 editrow = -1;
+	int16 editcol = -1;
+	Upp::Ptr<Ctrl> editctrl;
 	Vector<Upp::Ptr<Ctrl>> cellctrls;
 	const CAManager& CellMap() const;
 	void TreeChanged();
@@ -349,8 +361,11 @@ private:
 	Rect TreeButtonRect(int row) const;
 	bool IsTreeButton(const CellPoint& cp) const;
 	int VisibleAncestor(int row) const;
+	void PlaceEditCtrl();
+	void EndEdit();
+	bool MoveEdit(int direction);
 
-	void AddRowHelper(Vector<Cell>& vc) {}
+	void AddRowHelper(Vector<Cell>&) {}
 
 	template <typename T, typename... Types>
 	void AddRowHelper(Vector<Cell>& vc, T t, Types&&... args)
@@ -369,6 +384,8 @@ private:
 
 public:
 	Gate1<CellPainter&> WhenPaintingCell;
+	Upp::Gate<int, int> WhenBeforeEdit;
+	Upp::Gate<int, int, const Value&> WhenAcceptEdit;
 	Event<Point&, dword> WhenLeftClick;
 	Event<Point&, dword> WhenLeftDouble;
 	Event<Point&, dword> WhenMouseMove;
@@ -507,6 +524,12 @@ GridEz::Row& GridEz::AddHeightedRow(int height, Types&&... args)
 
 inline GridEz& GridEz::Remove(int r)
 {
+	if(IsEditing()) {
+		if(editrow == r)
+			CancelEdit();
+		else if(editrow > r)
+			--editrow;
+	}
 	// todo: update joined cells information
 	rows.Remove(r);
 	if(currow >= r)

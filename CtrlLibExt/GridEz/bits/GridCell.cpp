@@ -30,7 +30,7 @@ Cell::Cell ( lz::StrLiteral text, bool isT )
 //		DUMP(text.get());
 //		DUMP((const void*)text.get());
 		One<CellT<String>> tmp;
-		tmp.Create(text.get());
+		tmp.Create(text.get(), isT);
 		pCellData = tmp.Detach();
 	}
 }
@@ -86,20 +86,9 @@ const char * Cell::GetDataPChar() const
 	{
 
 		case 1:
-			return const_cast<const char*> (
-					   reinterpret_cast<char*> (
-						   lz::AsInt ( pCellData ) - 1
-					   )
-				   );
-
-		case 2://
-			return nullptr;
-//		return t_(const_cast<const char*>(
-//			reinterpret_cast<char*>(
-//				lz::AsInt(pCellData)-2
-//			)
-//		));
-
+			return reinterpret_cast<const char*>(AsUInt(pCellData) - 1);
+		case 2:
+			return t_(reinterpret_cast<const char*>(AsUInt(pCellData) - 2));
 		case 3:// Ctrl.
 			return nullptr;
 	}
