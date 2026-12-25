@@ -473,6 +473,7 @@ protected:
 	bool colcanresize : 1;
 	bool rowcanresize : 1;
 	bool oneclickedit : 1;
+	bool accepting_edit : 1;
 
 	void DoColAccumulator();
 	void DoRowAccumulator();

@@ -36,6 +36,7 @@ GridEz::GridEz()
 	rowcanresize = true; // to default to false
 	colcanresize = true;
 	oneclickedit = false;
+	accepting_edit = false;
 	autohidesbs = true;
 	
 	DefaultRowHeightFromFont().DefaultColWidthFromFont();
@@ -222,8 +223,14 @@ bool GridEz::StartEdit(int row, int col)
 
 bool GridEz::AcceptEdit()
 {
-	if(!IsEditing())
+	if(!IsEditing() || accepting_edit)
 		return true;
+	struct AcceptGuard {
+		GridEz& g;
+		~AcceptGuard() { g.accepting_edit = false; }
+	};
+	accepting_edit = true;
+	AcceptGuard guard{*this};
 	int r = editrow;
 	int c = editcol;
 	Ctrl* ctrl = editctrl;
