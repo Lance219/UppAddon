@@ -10,7 +10,7 @@ public:
 
 	Column() :  width ( DEFAULT_COL_WIDTH ), naturalwidth ( DEFAULT_COL_WIDTH ),
 				datacolumn ( -1 ), scaleweight(0), hidden(false),
-				canresize(true),format(nullptr),edit(nullptr) { }
+				canresize(true),format(nullptr),edit(nullptr),convert(nullptr) { }
 
 	// Only 0xffff means default. A signed 16-bit cast makes wide columns negative.
 	int Width() const { return width == 0xffff ? DEFAULT_COL_WIDTH : int(width); }
@@ -63,6 +63,10 @@ public:
 	Column&  SetHidden(bool b = true)	{ hidden = b; return *this;		}
 	Column&  Hide(bool b = true)		{ hidden = b; return *this;		}
 	
+	const Upp::Convert* GetConvert() const   { return convert; }
+	Column& SetConvert(const Upp::Convert& c){ convert = &c; return *this; }
+	Column& NoConvert()                      { convert = nullptr; return *this; }
+
 	bool	IsResizable()const			{ return canresize;				}
 	Column& SetResizable(bool b=true)	{ canresize = b; return *this;	}
 	Column& Resizable(bool b=true)		{ return SetResizable(b);		}
@@ -106,4 +110,5 @@ private:
 	bool		canresize:1;
 	CellFormat  format;
 	Ctrl*		edit;
+	const Upp::Convert* convert;
 };

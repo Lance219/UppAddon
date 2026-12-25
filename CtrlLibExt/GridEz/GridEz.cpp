@@ -35,6 +35,7 @@ GridEz::GridEz()
 	highlightcurrow = true;
 	rowcanresize = true; // to default to false
 	colcanresize = true;
+	oneclickedit = false;
 	autohidesbs = true;
 	
 	DefaultRowHeightFromFont().DefaultColWidthFromFont();
@@ -238,6 +239,7 @@ bool GridEz::AcceptEdit()
 		else {
 			Set(r, c, v);
 		}
+		SetModify();
 	}
 	if(IsEditing() && editrow == r && editcol == c && editctrl == ctrl) {
 		ctrl->ClearModify();
@@ -265,6 +267,31 @@ bool GridEz::MoveEdit(int direction)
 	for(int next = c + direction; next >= 0 && next < GetColCount(); next += direction) {
 		if(StartEdit(r, next))
 			return true;
+	}
+
+	// Wrap to the next/previous visible row's first/last editable column.
+	const auto& axis = CellMap().row;
+	int first = GetIndexOfFirstNonfixedRow();
+	int last = GetIndexOfLastNonfixedRow();
+	int target_row = -1;
+	for(int nr = r + direction; nr >= first && nr <= last; nr += direction) {
+		if(axis.width(nr) > 0) {
+			target_row = nr;
+			break;
+		}
+	}
+	if(target_row < 0 && direction > 0 && WhenAppendRow) {
+		int before = GetCount();
+		WhenAppendRow();
+		if(GetCount() > before)
+			target_row = GetIndexOfLastNonfixedRow();
+	}
+	if(target_row >= 0) {
+		int start_col = direction > 0 ? 0 : GetColCount() - 1;
+		for(int nc = start_col; nc >= 0 && nc < GetColCount(); nc += direction) {
+			if(StartEdit(target_row, nc))
+				return true;
+		}
 	}
 	return false;
 }
@@ -451,6 +478,8 @@ void GridEz::Paint(Draw& w)
 					}
 					visiblectrls.Add(&c);
 				}
+				else if(!IsFixedRow(di.row) && col.GetConvert())
+					di.text = Upp::AsString(col.GetConvert()->Format(row.GetData(di.col)));
 				else
 					di.text = row.GetText(di.col);
 			}
@@ -876,8 +905,10 @@ void GridEz::LeftDown(Point p, dword flags)
 		}
 		cached_data.orig_position = cached_data.is_row ? p.y : p.x;
 	}
+	bool row_changed = false;
 	if(cp.row != -1 && cp.row != currow && (IsFixedRowWantCursor() || !IsFixedRow(cp.row))) {
 		currow = cp.row;
+		row_changed = true;
 		Refresh();
 	}
 
@@ -890,6 +921,12 @@ void GridEz::LeftDown(Point p, dword flags)
 	if(IsWantFocus())
 		SetFocus();
 
+	if(row_changed && WhenCursor)
+		WhenCursor();
+
+	if(oneclickedit && !HasCapture() && cp.row >= 0 && cp.col >= 0)
+		StartEdit(cp.row, cp.col);
+
 	if(WhenLeftClick) {
 		WhenLeftClick(p, flags);
 	}
@@ -900,8 +937,11 @@ void GridEz::LeftDouble(Point p, dword flags)
 	auto cp = GridToCell(p);
 	if(cp.col == treecol && HasChildren(cp.row)) {
 		// A double click starts with LeftDown, which already handles the button.
-		if(!IsTreeButton(cp))
-			Toggle(cp.row);
+		if(IsTreeButton(cp))
+			return;
+		if(StartEdit(cp.row, cp.col))
+			return;
+		Toggle(cp.row);
 		return;
 	}
 	if(StartEdit(cp.row, cp.col))
@@ -911,8 +951,17 @@ void GridEz::LeftDouble(Point p, dword flags)
 	}
 }
 
-void GridEz::RightDown(Point, dword)
+void GridEz::RightDown(Point p, dword)
 {
+	auto cp = GridToCell(p);
+	if(cp.row >= 0 && !IsFixedRow(cp.row) && cp.row != currow) {
+		if(AcceptEdit()) {
+			currow = cp.row;
+			Refresh();
+			if(WhenCursor)
+				WhenCursor();
+		}
+	}
 	if(WhenBar)
 		MenuBar::Execute(WhenBar);
 }
@@ -1029,8 +1078,20 @@ bool GridEz::Key(dword key, int flags)
 			return true;
 		}
 		if(key == K_UP || key == K_DOWN) {
-			if(AcceptEdit())
-				MoveRow(key == K_DOWN ? 1 : -1);
+			int col = editcol;
+			int old_row = editrow;
+			if(AcceptEdit()) {
+				int dir = key == K_DOWN ? 1 : -1;
+				MoveRow(dir);
+				if(dir > 0 && currow == old_row && WhenAppendRow) {
+					int before = GetCount();
+					WhenAppendRow();
+					if(GetCount() > before)
+						MoveRow(1);
+				}
+				if(oneclickedit && currow >= 0 && col >= 0)
+					StartEdit(currow, col);
+			}
 			return true;
 		}
 		return Ctrl::Key(key, flags);
@@ -1056,8 +1117,11 @@ bool GridEz::Key(dword key, int flags)
 			if(key == K_LEFT) {
 				if(IsOpen(currow))
 					Close(currow);
-				else if(int parent = GetParentRow(currow); parent >= 0)
+				else if(int parent = GetParentRow(currow); parent >= 0) {
 					SetCursor(parent).ScrollInto(parent);
+					if(WhenCursor)
+						WhenCursor();
+				}
 				return true;
 			}
 			if(key == K_RIGHT) {
@@ -1066,6 +1130,16 @@ bool GridEz::Key(dword key, int flags)
 				Open(currow);
 				return true;
 			}
+		}
+	}
+
+	if(currow >= 0 && curcol >= 0 &&
+	   ((key >= ' ' && key < Upp::K_CHAR_LIM) || key == Upp::K_SHIFT_SPACE ||
+	    key == Upp::K_BACKSPACE)) {
+		if(StartEdit(currow, curcol)) {
+			if(editctrl)
+				editctrl->Key(key, flags);
+			return true;
 		}
 	}
 
@@ -1162,6 +1236,8 @@ bool GridEz::MoveRow(int direction)
 			currow = row;
 			scrolly.Set(axis.MakeVisible(currow));
 			Refresh();
+			if(WhenCursor)
+				WhenCursor();
 			return true;
 		}
 	}
@@ -1206,6 +1282,7 @@ bool GridEz::MovePage(int direction)
 	if(axis.dimE <= 0)
 		return false;
 
+	int old_currow = currow;
 	if(currow < 0)
 		currow = axis.IndexOf(axis.dimA + (direction > 0 ? 0 : axis.dimE - 1));
 
@@ -1221,6 +1298,8 @@ bool GridEz::MovePage(int direction)
 	}
 	scrolly.Set(axis.scroll + edge(currow) - origin);
 	Refresh();
+	if(currow != old_currow && WhenCursor)
+		WhenCursor();
 	return true;
 }
 

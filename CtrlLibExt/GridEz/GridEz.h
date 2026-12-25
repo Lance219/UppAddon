@@ -168,6 +168,13 @@ public:
 	int GetEditCol() const { return editcol; }
 	Ctrl* GetEditCtrl() const { return editctrl; }
 
+	GridEz& OneClickEdit(bool b = true)
+	{
+		oneclickedit = b;
+		return *this;
+	}
+	bool IsOneClickEdit() const { return oneclickedit; }
+
 	GridEz& FitColumns(bool fit = true)
 	{
 		fitcolumns = fit;
@@ -421,6 +428,8 @@ public:
 	Gate1<CellPainter&> WhenPaintingCell;
 	Upp::Gate<int, int> WhenBeforeEdit;
 	Upp::Gate<int, int, const Value&> WhenAcceptEdit;
+	Event<> WhenCursor;
+	Event<> WhenAppendRow;
 	Event<Point&, dword> WhenLeftClick;
 	Event<Point&, dword> WhenLeftDouble;
 	Event<Point&, dword> WhenMouseMove;
@@ -451,6 +460,7 @@ protected:
 	bool rowinnaturalorder : 1;
 	bool colcanresize : 1;
 	bool rowcanresize : 1;
+	bool oneclickedit : 1;
 
 	void DoColAccumulator();
 	void DoRowAccumulator();
