@@ -18,10 +18,7 @@ bool Parser::Parse(Parser::Input& in, Parser::Info& info)
 		info.Error("Error reading ofx header:...'{}'", s);
 		return false;
 	}
-	if(info.ds.Contains("header"))
-		return ParseSGML(in, info);
-	
-	return false;
+	return ParseSGML(in, info);
 }
 
 // attempt to read pass the expected tag 'tag', if input has
@@ -53,8 +50,17 @@ bool Parser::ReadTag(Input& in, Info&, const char * tag)
 		++i;
 		in.advance();
 	}
-	if(i==taglen && in.read() == '>')
-		return true;
+	if(i==taglen) {
+		int ch = in.read();
+		if(ch == '>')
+			return true;
+		if(ch != EOF && isspace(ch)) {
+			while((ch = in.read()) != EOF && ch != '>')
+				;
+			if(ch == '>')
+				return true;
+		}
+	}
 	
 	in.seekg(pos);
 	return false;
@@ -83,6 +89,10 @@ int  Parser::ReadTag(Input& in, Info&)
 	{
 		tag += (char)c;
 	}
+	while(c!=EOF && c!='>')
+	{
+		c = in.read();
+	}
 	if(c!='>')
 		return -1;
 	
@@ -98,6 +108,29 @@ bool Parser::ReadSignOnMsgSRSV1(Input& in, Info&)
 	return SkipToTag(in, "SIGNONMSGSRSV1", true);
 }
 
+static std::string DecodeXmlEntities(const std::string& src)
+{
+	if(src.find('&') == std::string::npos)
+		return src;
+	std::string out;
+	out.reserve(src.size());
+	for(size_t i = 0; i < src.size(); ++i) {
+		if(src[i] == '&') {
+			auto semi = src.find(';', i + 1);
+			if(semi != std::string::npos && semi - i <= 8) {
+				std::string_view ent(src.data() + i + 1, semi - i - 1);
+				if(ent == "amp")       { out += '&';  i = semi; continue; }
+				if(ent == "lt")        { out += '<';  i = semi; continue; }
+				if(ent == "gt")        { out += '>';  i = semi; continue; }
+				if(ent == "quot")      { out += '"';  i = semi; continue; }
+				if(ent == "apos")      { out += '\''; i = semi; continue; }
+			}
+		}
+		out += src[i];
+	}
+	return out;
+}
+
 std::string Parser::ReadValue(Input& in, bool oneline)
 {
 	std::string s;
@@ -105,11 +138,13 @@ std::string Parser::ReadValue(Input& in, bool oneline)
 	while( (c=in.peek())!=EOF && c!='<' )
 	{
 		in.advance();
+		if(c == '\r')
+			continue;
 		if(oneline && c=='\n')
 			break;
 		s += (char)c;
 	}
-	return s;
+	return DecodeXmlEntities(s);
 }
 
 // we only take information that we are interested in
@@ -141,26 +176,26 @@ bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
 		info.Error("Error while parsing <{0}>...</{0}>.", "BANKTRANLIST");
 		return false;
 	}
+	auto read_balance = [&](const char* bal_tag, const char* amt_col, const char* dt_col) {
+		if(!ReadTag(in, info, bal_tag))
+			return;
+		const int close_bal = IndexOfCloseTag(bal_tag);
+		while(in.skip_spaces() == '<') {
+			int t = ReadTag(in, info);
+			if(t == close_bal)
+				break;
+			if(t == IndexOfTag("BALAMT"))
+				r(amt_col) = ReadOneLineValue(in).c_str();
+			else if(t == IndexOfTag("DTASOF"))
+				r(dt_col) = ReadOneLineValue(in).c_str();
+			else if(t == -1)
+				ReadValue(in, false);
+		}
+	};
 	_.Log("4");
-	if(ReadTag(in, info, "LEDGERBAL") && ReadTag(in, info, "BALAMT") )
-	{
-		r("LEDGERBALAMT") = ReadOneLineValue(in).c_str();
-		if( ReadTag(in, info, "DTASOF") )
-		{
-			r("LEDGERBALDTASOF") = ReadOneLineValue(in).c_str();
-		}
-		SkipToTag(in, "LEDGERBAL", true);
-	}
+	read_balance("LEDGERBAL", "LEDGERBALAMT", "LEDGERBALDTASOF");
 	_.Log("5");
-	if(ReadTag(in, info, "AVAILBAL") && ReadTag(in, info, "BALAMT") )
-	{
-		r("AVAILBALAMT") = ReadOneLineValue(in).c_str();
-		if( ReadTag(in, info, "DTASOF") )
-		{
-			r("AVAILBALDTASOF") = ReadOneLineValue(in).c_str();
-		}
-		SkipToTag(in, "AVAILBAL", true);
-	}
+	read_balance("AVAILBAL", "AVAILBALAMT", "AVAILBALDTASOF");
 	// DO WE WANT TO VALIDATE THE INPUT?
 	_.Log("6");
 	
@@ -202,17 +237,27 @@ bool Parser::ReadBANKTRANLIST(Input& in, Info& info)
 	if(! SkipToTag(in, "BANKTRANLIST"))
 	{
 		info.Error("Expecting <{}>","BANKTRANLIST");
+		return false;
 	}
 	_.Log("1");
-	if(SkipToTag(in, "STMTTRN"))
+	const int close_list = IndexOfCloseTag("BANKTRANLIST");
+	const int open_trn = IndexOfTag("STMTTRN");
+	while(in.skip_spaces() == '<')
 	{
-		int tag;
-		do{
+		int tag = ReadTag(in, info);
+		if(tag == close_list)
+			return true;
+		if(tag == open_trn)
+		{
 			_.Log("2");
 			if(!ReadSTMTTRN(in, info))
 				return false;
-		}while( (tag=ReadTag(in, info))== IndexOfTag("STMTTRN"));
-		return tag == IndexOfCloseTag("BANKTRANLIST");
+		}
+		else
+		{
+			// Skip <DTSTART>, </DTSTART>, <DTEND>, </DTEND>, or any other header/unknown value.
+			ReadValue(in, false);
+		}
 	}
 	return false;
 }
@@ -268,8 +313,14 @@ bool Parser::ParseSGML(Input& in, Info& info)
 	info.tag_stack.push_back(IndexOfTag("OFX"));
 	
 	int tag;
-	while( (tag = ReadTag(in, info))!=-1)
+	while(in.skip_spaces() == '<')
 	{
+		tag = ReadTag(in, info);
+		if(tag == -1)
+		{
+			ReadValue(in, false);
+			continue;
+		}
 		switch(tag)
 		{
 		case IndexOfTag("SIGNONMSGSRSV1"):
@@ -325,7 +376,8 @@ bool Parser::ReadKeyValue(Input& in, int key_index, std::string& value)
 		in.advance();
 		value.clear();
 		while( (c=in.read()) != EOF && c!='\n' )
-			value += (char)c;
+			if(c != '\r')
+				value += (char)c;
 		return true;
 	}
 	return false;
@@ -338,18 +390,46 @@ bool Parser::ReadKeyValue(Input& in, int key_index, std::string& value)
 bool Parser::ReadHeader(Input& in, Info& info)
 {
 	unsigned i=0;
-	char c;
+	int c;
+
+	// Skip optional UTF-8 BOM.
+	if(in.peek() == 0xEF) {
+		auto pos = in.tellg();
+		int b1 = in.read(), b2 = in.read(), b3 = in.read();
+		if(!(b1 == 0xEF && b2 == 0xBB && b3 == 0xBF))
+			in.seekg(pos);
+	}
 	
-	// we first check if the input is headerless, in which case
-	// the first nonblank character is a '<'
+	// we first check if the input is headerless or XML-style (OFX 2.x),
+	// in which case the first nonblank character is '<'
 	while( (c=in.peek())!=EOF && isspace(c) )
 	{
 		++i;
 		in.advance();
 	}
 	
-	if(c=='<')
+	if(c=='<') {
+		// Skip XML / OFX 2.x processing instructions (<?xml ...?>, <?OFX ...?>) and comments.
+		while(in.skip_spaces() == '<') {
+			auto pos = in.tellg();
+			in.advance();
+			int next = in.peek();
+			if(next == '?') {
+				in.advance();
+				int prev = 0;
+				while((c = in.read()) != EOF) {
+					if(prev == '?' && c == '>')
+						break;
+					prev = c;
+				}
+			}
+			else {
+				in.seekg(pos);
+				break;
+			}
+		}
 		return true;
+	}
 	if(i!=0) // we expect the input starts with OFXHEADER:, not space
 		return false;
 

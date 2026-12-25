@@ -104,9 +104,14 @@ void PopSlave::ProcessHint()
 
 		case 1:
 
-			if(GetAutoSelect()) {
+			if(GetAutoSelect() && !hint.no_autocompletion) {
 				Upp::BeepExclamation();
-				Select();
+				if(Select() && GetMainEx()) {
+					if(hint.reason == HintReason::Changed && !hint.text.IsEmpty())
+						GetMainEx()->SetAutoSelectedTyped(hint.text);
+					else
+						GetMainEx()->ClearAutoSelectedTyped();
+				}
 				Unpop();
 				return;
 			}
@@ -561,6 +566,67 @@ bool PopMainEx::UnacceptSuffix()
 	len_of_suffix_just_accepted = 0;
 
 	return true;
+}
+
+bool PopMainEx::HandleAutoSelectedKey(dword key, int count, PopSlave::PopupHint& hint,
+                                      bool& send_hint)
+{
+	send_hint = false;
+	if(auto_selected_typed.IsEmpty())
+		return false;
+
+	EditField* e = dynamic_cast<EditField*>(&GetMain());
+	if(!e) {
+		auto_selected_typed.Clear();
+		return false;
+	}
+
+	int l = 0, h = 0;
+	bool has_sel = e->GetSelection(l, h);
+	if(!has_sel || l != 0 || h != e->GetLength()) {
+		auto_selected_typed.Clear();
+		return false;
+	}
+
+	if(key == K_BACKSPACE || key == (K_SHIFT | K_BACKSPACE)) {
+		WString next = auto_selected_typed;
+		int drop = min(count, next.GetLength());
+		next.Trim(next.GetLength() - drop);
+		auto_selected_typed.Clear();
+		e->SetText(next);
+		e->SetSelection(next.GetLength(), next.GetLength());
+		hint.reason = PopSlave::HintReason::Changed;
+		GetPopupHint(hint);
+		hint.no_autocompletion = true;
+		send_hint = true;
+		return true;
+	}
+
+	if((key >= ' ' && key < K_CHAR_LIM) || key == K_SHIFT_SPACE) {
+		wchar ch = key == K_SHIFT_SPACE ? ' ' : static_cast<wchar>(key);
+		WString candidate = auto_selected_typed;
+		for(int i = 0; i < count; ++i)
+			candidate.Cat(ch);
+
+		WString display = e->GetText();
+		if(ToUpper(display).Find(ToUpper(candidate)) >= 0) {
+			auto_selected_typed = candidate;
+			return true;
+		}
+
+		auto_selected_typed.Clear();
+		e->SetText(candidate);
+		e->SetSelection(candidate.GetLength(), candidate.GetLength());
+		hint.reason = PopSlave::HintReason::Changed;
+		GetPopupHint(hint);
+		hint.no_autocompletion = false;
+		send_hint = true;
+		return true;
+	}
+
+	if(key == K_ENTER || key == K_ESCAPE || key == K_TAB || key == K_SHIFT_TAB)
+		auto_selected_typed.Clear();
+	return false;
 }
 
 void PopMainEx::GetPopupHint(PopSlave::PopupHint& hint)

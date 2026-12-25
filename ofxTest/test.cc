@@ -213,4 +213,63 @@ TEST(ParserTest, ParseTan1880File)
 	EXPECT_EQ(count, 10);
 }
 
+TEST(ParserTest, ParseRogers1224File)
+{
+	const char* path = "/home/lance/TestData/rogers1224.ofx";
+	if(!Upp::FileExists(path))
+		GTEST_SKIP();
+	Parser p;
+	Parser::Info info;
+	bool ok = p.Parse(path, info);
+	if(info.HasError()) {
+		auto& et = info.error_table();
+		for(et.First(); !et.Eof(); et.Next())
+			Upp::Cout() << "OFX ERROR: " << et(0).Get<String>() << "\n";
+	}
+	EXPECT_TRUE(ok);
+	EXPECT_FALSE(info.HasError());
+	EXPECT_EQ(info.stmt_hdr().RecordCount(), 1);
+	auto& hdr = info.stmt_hdr();
+	hdr.First();
+	EXPECT_EQ(TrimBoth(hdr("ACCTID").Get<String>()), "XXXXXXXXXXXX5762");
+	EXPECT_EQ(TrimBoth(hdr("CURDEF").Get<String>()), "CAD");
+	EXPECT_DOUBLE_EQ(hdr("LEDGERBALAMT").Get<double>(), -2403.62);
+	EXPECT_EQ(hdr("LEDGERBALDTASOF").Get<Time>(), Time(2026, 12, 24, 21, 18, 19));
+
+	auto& trn = info.stmt_trans();
+	EXPECT_EQ(trn.RecordCount(), 1);
+	trn.First();
+	EXPECT_EQ(TrimBoth(trn("TRNTYPE").Get<String>()), "DEBIT");
+	EXPECT_EQ(trn("DTPOSTED").Get<Time>(), Time(2026, 12, 23, 0, 0, 0));
+	EXPECT_DOUBLE_EQ(trn("TRNAMT").Get<double>(), -7.62);
+	EXPECT_EQ(TrimBoth(trn("FITID").Get<String>()), "20261223000000D530055134426357800156924229");
+	EXPECT_EQ(TrimBoth(trn("NAME").Get<String>()), "COSTCO WHOLESALE W531");
+	EXPECT_TRUE(trn("MEMO").IsNull());
+}
+
+TEST(ParserTest, ParseOfx2XmlFeatures)
+{
+	char buff[] =
+R"(<?xml version="1.0" encoding="UTF-8"?>
+<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
+<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS></SONRS></SIGNONMSGSRSV1>
+<CREDITCARDMSGSRSV1><CCSTMTTRNRS><TRNUID>0</TRNUID><CCSTMTRS><CURDEF>CAD</CURDEF>
+<CCACCTFROM><ACCTID>CARD-9999</ACCTID></CCACCTFROM>
+<BANKTRANLIST><DTSTART>20261201</DTSTART><DTEND>20261224</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261210120000</DTPOSTED><TRNAMT>-12.34</TRNAMT>
+<FITID>FIT-1</FITID><NAME>A&amp;W #123</NAME></STMTTRN>
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>-12.34</BALAMT><DTASOF>20261224120000</DTASOF></LEDGERBAL>
+</CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>)";
+
+	Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
+	Parser::Info info;
+	EXPECT_TRUE(p.Parse(in, info));
+	EXPECT_FALSE(info.HasError());
+	EXPECT_EQ(info.stmt_hdr()("ACCTID").Get<String>(), "CARD-9999");
+	EXPECT_EQ(info.stmt_trans().RecordCount(), 1);
+	EXPECT_EQ(info.stmt_trans()("NAME").Get<String>(), "A&W #123");
+}
+
 }

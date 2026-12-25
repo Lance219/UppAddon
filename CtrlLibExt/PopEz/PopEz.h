@@ -271,9 +271,22 @@ struct PopMainEx
 	virtual void GetPopupHint ( PopSlave::PopupHint& hint );
 	virtual void AcceptData ( const Value& key, const Value& )
 	{
+		ClearAutoSelectedTyped();
 		GetMain().SetData ( key );
 		WhenSelect();
 	}
+
+	void SetAutoSelectedTyped ( const String& typed )
+	{
+		auto_selected_typed = typed.ToWString();
+	}
+
+	void ClearAutoSelectedTyped()
+	{
+		auto_selected_typed.Clear();
+	}
+
+	bool HandleAutoSelectedKey ( dword key, int count, PopSlave::PopupHint& hint, bool& send_hint );
 
 	virtual void AcceptSuffix ( const PopSlave::PopupHint& hint, String suffix );
 	virtual bool UnacceptSuffix();
@@ -372,6 +385,7 @@ protected:
 		int16 dummy;
 	};
 	const uint16 delta; // delta is used to convert this to WithPopUp<T>
+	WString auto_selected_typed;
 };
 
 bool PopSlave::GetAutoPopUp() const
@@ -448,6 +462,7 @@ protected:
 	}
 	void LostFocus() override
 	{
+		ClearAutoSelectedTyped();
 		Unpop();
 		_Parent::LostFocus();
 		frame.RefreshFrame();
@@ -489,6 +504,7 @@ bool WithPopup<T>::Key ( dword key, int count )
 			case K_ALT_DOWN:
 
 			case K_ALT_UP:
+				ClearAutoSelectedTyped();
 
 				if ( IsPopupOpen() )
 				{
@@ -515,10 +531,23 @@ bool WithPopup<T>::Key ( dword key, int count )
 		if ( OnMainKey && OnMainKey ( key, count ) )
 			return true;
 
+		if ( !IsPopupOpen() )
+		{
+			bool send_hint = false;
+			if ( HandleAutoSelectedKey ( key, count, hint, send_hint ) )
+			{
+				if ( send_hint && GetAutoPopup() )
+					man->AddHint ( hint, this );
+				len_of_suffix_just_accepted = 0;
+				return true;
+			}
+		}
+
 		if ( ( key == K_BACKSPACE && len_of_suffix_just_accepted != 0 && UnacceptSuffix() )
 			 ||	this->T::Key ( key, count )
 		   )
 		{
+			ClearAutoSelectedTyped();
 			hint.reason = PopSlave::HintReason::Changed;
 			this->GetPopupHint ( hint );
 			hint.no_autocompletion = key == K_BACKSPACE;
