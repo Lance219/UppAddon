@@ -96,6 +96,8 @@ class Cell : public Moveable<Cell>
 			return *t;
 		}
 
+		bool IsEmpty() const { return pCellData == nullptr; }
+
 		const char * GetDataPChar() const;
 
 		String GetDataString() const

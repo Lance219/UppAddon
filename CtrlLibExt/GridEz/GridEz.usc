@@ -1,75 +1,87 @@
 namespace lz;
 
-fn PaintVertSb(w, r)
+enum_property GridEzBorder
 {
-	PaintVScrollBar(w, r);
+	"BORDER_NONE"   : "None",
+	"BORDER_SINGLE" : "Single",
+	"BORDER_THICK"  : "Thick",
+	"BORDER_DOUBLE" : "Double"
+};
+
+fn GridEzDrawCellText(w, r, text, font, ink, halign, valign, pad)
+{
+	if(text == "")
+		return;
+	l = r.left + pad;
+	t = r.top + pad;
+	rt = r.right - pad;
+	b = r.bottom - pad;
+	if(rt <= l || b <= t)
+		return;
+	tsz = GetTextSize(text, font);
+	if(tsz.cx > rt - l || tsz.cy > b - t)
+		return;
+	x = l;
+	if(halign == "ALIGN_CENTER")
+		x = l + (rt - l - tsz.cx) / 2;
+	else if(halign == "ALIGN_RIGHT")
+		x = rt - tsz.cx;
+	y = t;
+	if(valign == "ALIGN_CENTER")
+		y = t + (b - t - tsz.cy) / 2;
+	else if(valign == "ALIGN_BOTTOM")
+		y = b - tsz.cy;
+	w.DrawText(x, y, text, font, ink);
 }
 
-fn PaintHorzSb(w, r)
+fn GridEzDrawTreeIcon(w, x, y, sz, expanded)
 {
-	PaintHScrollBar(w, r);
+	w.DrawRect(x, y, sz, sz, :SWhite);
+	w.DrawRect(x, y, sz, 1, :SGray);
+	w.DrawRect(x, y + sz - 1, sz, 1, :SGray);
+	w.DrawRect(x, y, 1, sz, :SGray);
+	w.DrawRect(x + sz - 1, y, 1, sz, :SGray);
+	mid = sz / 2;
+	if(sz >= 7) {
+		w.DrawRect(x + 2, y + mid, sz - 4, 1, :SBlack);
+		if(!expanded)
+			w.DrawRect(x + mid, y + 2, 1, sz - 4, :SBlack);
+	}
 }
 
-fn PaintHeader(w, r, text, sorting = 0)
+fn GridEzDrawHLine(w, x, y, cx, border, color)
 {
-	ty = (r.top + r.bottom - GetTextSize(text).cy) >> 1;
-	DrawButtonFrame(w, r);
-	r.left += 2;
-
-//	if(sorting)
-//	{
-//		if(sorting == 2)
-//		{
-//			w.DrawText(r.left, ty, "1", StdFont());
-//			r.left += 6;
-//		}
-//		w.DrawImage(r.left, r.top + 2, "GridCtrl:GridCtrl.iml:SortAsc");
-//		r.left += 10;
-//	}
-	w.DrawText(r.left, ty, text, StdFont());
+	if(border == "BORDER_NONE" || cx <= 0)
+		return;
+	if(border == "BORDER_THICK")
+		w.DrawRect(x, y, cx, 2, color);
+	else if(border == "BORDER_DOUBLE") {
+		w.DrawRect(x, y, cx, 1, color);
+		w.DrawRect(x, y + 2, cx, 1, color);
+	}
+	else
+		w.DrawRect(x, y, cx, 1, color);
 }
 
-fn PaintImageCenter(w, r, img)
+fn GridEzDrawVLine(w, x, y, cy, border, color)
 {
-	isz = GetImageSize(img);
-	w.DrawImage((r.left + r.right) / 2 - isz.cx / 2, (r.top + r.bottom) / 2 - isz.cy / 2, img);
+	if(border == "BORDER_NONE" || cy <= 0)
+		return;
+	if(border == "BORDER_THICK")
+		w.DrawRect(x, y, 2, cy, color);
+	else if(border == "BORDER_DOUBLE") {
+		w.DrawRect(x, y, 1, cy, color);
+		w.DrawRect(x + 2, y, 1, cy, color);
+	}
+	else
+		w.DrawRect(x, y, 1, cy, color);
 }
-
-//enum_property ColoringModes
-//{
-//	"0" : "None",
-//	"1" : "Row",
-//	"2" : "Column"
-//}
-//
-//enum_property ResizeModes
-//{
-//	"0" : "Absolute",
-//	"1" : "Proportional"
-//}
-//
-//enum_property ResizePaintModes
-//{
-//	"0" : "Line",
-//	"1" : "Fixed + Line",
-//	"2" : "Fixed + NonFixed"
-//}
-//
-//enum_property EditModes
-//{
-//	"0" : "Row",
-//	"1" : "Cell"
-//}
-//
-//enum_property ToolBarPos
-//{
-//	"0" : "Off",
-//	"1" : "Top",
-//	"2" : "Bottom"
-//}
 
 ctrl GridEz {
 	group "Complex";
+
+	GetMinSize() { return Size(40, 30); }
+	GetStdSize() { return Size(150, 100); }
 
 	ViewRect(w)
 	{
@@ -83,223 +95,264 @@ ctrl GridEz {
 		return Size(r.right - r.left, r.bottom - r.top);
 	}
 
-
-	GetStdSize() { return Size(150, 100); }
-	Frame SetFrame = default;
-
-	bool Indicator = false;
-	bool SelectRow = true;
-	bool AutoHideHorzSb = true;
-	bool AutoHideVertSb = true;
-	bool HorzGrid = true;
-	bool VertGrid = true;
-	Color GridColor = :SLtGray;
-	bool MultiSelect = false;
-	bool ResizingCols = true;
-	bool FullColResizing = true;
-	bool ResizingRows = false;
-	bool FullRowResizing = false;
-	bool MovingCols = false;
-	bool MovingRows = false
-	bool Dragging = false;
-	ResizePaintModes ResizePaintMode = 2;
-	ResizeModes ResizeColMode = 1;
-	ResizeModes ResizeRowMode = 0;
-	bool LiveCursor = false;
-	bool Sorting = true;
-	bool MultiSorting = true;
-	EditModes EditMode = 0;
-	bool OneClickEdit = false;
-
-	//Color LiveColor;
-	//Color FocusColor(Color fg = SColorHighlightText, Color bg = SColorHighlight);
-	//Color OddColor(Color fg = SColorText, Color bg = SColorInfo);
-	//Color EvenColor(Color fg = SColorText, Color bg = Blend(SColorHighlight, SColorPaper, 220));
-//	bool ColorRows = false;
-//	ColoringModes ColoringMode;
-//
-//	bool Inserting = false;
-//	bool Appending = false;
-//	bool Duplicating = false;
-//	bool Moving = false;
-//	bool Removing = false;
-//	bool Accepting = false;
-//	bool Canceling = false;
-//	bool Navigating = false;
-//	bool Searching = false;
-//	bool Closing = false;
-//	bool Editing = false;
-//	bool EditsInNewRow = true;
-//	bool Hiding = false;
-//	bool Clipboard = false;
-//	bool FixedPaste = false;
-//	bool ExtraPaste = true;
-//
-//	bool RejectNullRow = true;
-//	bool KeepLastRow = false;
-//	bool TabChangesRow = true;
-//	bool TabAddsRow = false;
-//	bool EnterLikeTab = false;
-//	bool Chameleon = false;
-//	bool DrawFocus = false;
-
-	//bool SetToolBar
+	Frame        SetFrame = default @2 ? "Control frame";
+	bool         FitColumns = false ? "Scale columns to fit grid width";
+	bool         FitRows = false ? "Scale rows to fit grid height";
+	bool         HighlightCurRow = true ? "Highlight the current cursor row";
+	bool         OneClickEdit = false ? "Start cell editing on single click";
+	bool         ResizingCols = true ? "Allow resizing columns with mouse";
+	bool         ResizingRows = true ? "Allow resizing rows with mouse";
+	bool         AutoHideSb = true ? "Automatically hide scrollbars when not needed";
+	bool         FixedRowWantCursor = false ? "Allow cursor on fixed rows";
+	bool         FixedColWantCursor = false ? "Allow cursor on fixed columns";
+	int          TreeColumn = -1 ? "Column index displaying tree hierarchy (-1 for flat grid)";
+	int          SetFixedTopRowCount = 0 ? "Number of fixed header rows at top";
+	int          SetFixedBottomRowCount = 0 ? "Number of fixed summary rows at bottom";
+	int          SetFixedLeftColCount = 0 ? "Number of fixed columns on left";
+	int          SetFixedRightColCount = 0 ? "Number of fixed columns on right";
+	int          DefaultRowHeight ? "Default row height in pixels";
+	int          DefaultColWidth ? "Default column width in pixels";
+	Font         Font = StdFont() ? "Default cell font";
+	Color        Paper = :SWhite ? "Default cell background color";
+	Color        Ink = :SBlack ? "Default cell text color";
+	Color        BorderColor = :SLtGray ? "Cell grid line color";
+	GridEzBorder Border = BORDER_SINGLE ? "Cell border style";
+	Align        HorzAlign = ALIGN_LEFT ? "Default horizontal text alignment";
+	VAlign       VertAlign = ALIGN_CENTER ? "Default vertical text alignment";
+	int          Padding = 1 ? "Inner cell padding in pixels";
+	bool         WantFocus = true @2 ? "Allow keyboard focus";
+	Text         Tip @2 ? "Tooltip text";
 
 	Paint(w)
 	{
 		PaintGrid(w, GetRect());
-
-		sz = ViewSize(w);
-//		w.DrawRect(0, 0, sz.cx, sz.cy, :Gray);
-		w.DrawText(px, (sz.cy - textsize.cy) / 2, "GridEz", StdFont(), SColorPaper);
 	}
 
-	PaintGrid(w, r) {
-		fontcy = GetTextSize("X").cy;
-		cols = 3;
-		ind_width = fontcy;
-
-		focus_bg = Color(0, 102, 204);
-		live_bg = Color(187, 214, 241);
-		multi_bg = Color(217, 198, 251);
-
+	PaintGrid(w, r)
+	{
 		DrawCtrlFrame(w, r, .SetFrame);
+		if(r.right <= r.left || r.bottom <= r.top)
+			return;
 
+		font = is_void(.Font) ? StdFont() : .Font;
+		fontcy = max(10, GetTextSize("X", font).cy);
+		paper = is_void(.Paper) ? :SColorPaper : .Paper;
+		ink = is_void(.Ink) ? :SColorText : .Ink;
+		bcolor = is_void(.BorderColor) ? :SLtGray : .BorderColor;
+		pad = (is_void(.Padding) || .Padding == :IntNull || .Padding < 0) ? 1 : .Padding;
 
-		if(!.AutoHideVertSb)
-		{
-			vsb = r;
-			r.right = vsb.left = vsb.right - fontcy - 4;
-			PaintVertSb(w, vsb);
+		show_vsb = !.AutoHideSb;
+		show_hsb = !.AutoHideSb && !.FitColumns;
+		sbw = max(12, fontcy + 2);
+		vsb = r;
+		hsb = r;
+		if(show_vsb && r.right - r.left > sbw + 8) {
+			vsb.left = r.right - sbw;
+			r.right = vsb.left;
 		}
+		else
+			show_vsb = 0;
 
-		if(!.AutoHideHorzSb)
-		{
-			hsb = r;
-			r.bottom = hsb.top = hsb.bottom - fontcy - 4;
+		if(show_hsb && r.bottom - r.top > sbw + 8) {
+			hsb.top = r.bottom - sbw;
+			r.bottom = hsb.top;
+			if(show_vsb) {
+				vsb.bottom = hsb.top;
+				hsb.right = vsb.left;
+				w.DrawRect(vsb.left, hsb.top, sbw, sbw, :SColorFace);
+			}
 		}
+		else
+			show_hsb = 0;
 
-		if(.Indicator)
-			r.left = r.left + ind_width;
+		if(show_vsb)
+			PaintVScrollBar(w, vsb);
+		if(show_hsb)
+			PaintHScrollBar(w, hsb);
 
 		wd = r.right - r.left;
+		hg = r.bottom - r.top;
+		if(wd <= 0 || hg <= 0)
+			return;
 
-		col_width = wd / cols;
-		row_height = fontcy + 4;
-		header_height = fontcy + 6;
+		w.DrawRect(r, paper);
 
-		body = r;
-		body.top = r.top + header_height;
+		fleft = max(0, is_void(.SetFixedLeftColCount) || .SetFixedLeftColCount == :IntNull ? 0 : .SetFixedLeftColCount);
+		fright = max(0, is_void(.SetFixedRightColCount) || .SetFixedRightColCount == :IntNull ? 0 : .SetFixedRightColCount);
+		ftop = max(0, is_void(.SetFixedTopRowCount) || .SetFixedTopRowCount == :IntNull ? 0 : .SetFixedTopRowCount);
+		fbtm = max(0, is_void(.SetFixedBottomRowCount) || .SetFixedBottomRowCount == :IntNull ? 0 : .SetFixedBottomRowCount);
+		treecol = is_void(.TreeColumn) || .TreeColumn == :IntNull ? -1 : .TreeColumn;
 
-		for(i = 0; i < cols; i++)
-		{
-			rt = r;
-			rt.left = r.left + i * col_width;
-			rt.right = rt.left + col_width;
-			rt.bottom = body.top;
-			sorting = 0;
-			if(i == 0 && .Sorting)
-			{
-				sorting = 1;
-				if(.MultiSorting)
-					sorting = 2;
-			}
-			PaintHeader(w, rt, "Column " + to_string(i + 1), sorting);
-		}
+		cols = max(3, fleft + fright + 1);
+		if(treecol >= cols && treecol < 6)
+			cols = treecol + 1;
+		if(cols > 6)
+			cols = 6;
 
-		if(.Indicator)
-		{
-			rt.right = r.left;
-			rt.left = r.left - ind_width;
-			PaintHeader(w, rt, "", 0);
-		}
+		row_h = .DefaultRowHeight;
+		if(is_void(row_h) || row_h == :IntNull || row_h <= 0)
+			row_h = max(18, fontcy + 6);
+		if(row_h > hg)
+			row_h = hg;
 
-		hg = body.bottom - body.top;
-		rows = hg / row_height;
+		col_w = .DefaultColWidth;
+		use_def_cw = !.FitColumns && !is_void(col_w) && col_w != :IntNull && col_w > 0;
+		if(!use_def_cw)
+			col_w = max(16, wd / cols);
 
-		w.DrawRect(body.left, body.top, wd, hg, :SWhite);
-		if(.SelectRow)
-			w.DrawRect(body.left, body.top, wd, row_height, focus_bg);
-		else
-			w.DrawRect(body.left, body.top, col_width - 1, row_height, focus_bg);
-
-		if(.LiveCursor)
-		{
-			if(.SelectRow)
-				w.DrawRect(body.left, body.top + row_height, wd, row_height, live_bg);
+		// Compute column x edges
+		cx = [];
+		x = r.left;
+		cx[] = x;
+		for(i = 0; i < cols; i++) {
+			if(.FitColumns && i == cols - 1)
+				nx = r.right;
 			else
-				w.DrawRect(body.left, body.top + row_height, col_width - 1, row_height, live_bg);
+				nx = min(r.right, x + col_w);
+			cx[] = nx;
+			x = nx;
+		}
+		grid_right = cx[cols];
+
+		// Show 1 visual header row when SetFixedTopRowCount is 0 (standard AddColumn behavior)
+		vis_top = ftop > 0 ? ftop : 1;
+		total_rows = max(1, (hg + row_h - 1) / row_h);
+		if(vis_top > total_rows)
+			vis_top = total_rows;
+		vis_btm = fbtm;
+		if(vis_top + vis_btm > total_rows)
+			vis_btm = max(0, total_rows - vis_top);
+
+		body_top = r.top + vis_top * row_h;
+		body_btm = r.bottom - vis_btm * row_h;
+		if(body_btm < body_top)
+			body_btm = body_top;
+
+		// Shade fixed columns in body area
+		if(body_btm > body_top) {
+			if(fleft > 0) {
+				fl_idx = min(fleft, cols);
+				w.DrawRect(r.left, body_top, cx[fl_idx] - r.left, body_btm - body_top, :SColorFace);
+			}
+			if(fright > 0 && fright < cols) {
+				fr_idx = max(0, cols - fright);
+				w.DrawRect(cx[fr_idx], body_top, grid_right - cx[fr_idx], body_btm - body_top, :SColorFace);
+			}
 		}
 
-		for(i = 0; i <= rows; i++)
-		{
-			row = body;
-			row.top = body.top + i * row_height;
-			row.bottom = row.top + row_height;
+		// Highlight first body row if HighlightCurRow is enabled
+		if(.HighlightCurRow && body_btm - body_top >= 4) {
+			hl_h = min(row_h, body_btm - body_top);
+			w.DrawRect(r.left, body_top, grid_right - r.left, hl_h, :SColorHighlight);
+		}
 
-			if(i > 0 && .HorzGrid)
-				w.DrawRect(row.left, row.top, row.right - row.left, 1, .GridColor);
-
-			if(.Indicator)
-			{
-				rt = row;
-				rt.right = rt.left;
-				rt.left = rt.left - ind_width;
-				PaintHeader(w, rt, "");
-				if(i == 0)
-				{
-					PaintImageCenter(w, rt, "GridCtrl:GridCtrl.iml:Focused");
+		// Fixed top rows (header)
+		for(ri = 0; ri < vis_top; ri++) {
+			yt = r.top + ri * row_h;
+			yb = min(r.bottom, yt + row_h);
+			w.DrawRect(r.left, yt, grid_right - r.left, yb - yt, :SColorFace);
+			for(ci = 0; ci < cols; ci++) {
+				if(cx[ci + 1] <= cx[ci])
+					continue;
+				cell = Rect(cx[ci], yt, cx[ci + 1], yb);
+				if(ri == 0) {
+					lbl = "Col " + to_string(ci + 1);
+					GridEzDrawCellText(w, cell, lbl, font, :SColorText, .HorzAlign, .VertAlign, pad + 2);
 				}
 			}
-			if(.MultiSelect && (i == 3 || i == 6 || i == 7))
-			{
-				w.DrawRect(row.left, row.top + 1, wd, row_height - .HorzGrid, multi_bg);
-				if(.Indicator)
-					PaintImageCenter(w, rt, "GridCtrl:GridCtrl.iml:Selected");
+		}
+
+		// Fixed bottom rows (summary)
+		for(bi = 0; bi < vis_btm; bi++) {
+			yt = body_btm + bi * row_h;
+			yb = min(r.bottom, yt + row_h);
+			w.DrawRect(r.left, yt, grid_right - r.left, yb - yt, :SColorFace);
+			if(bi == 0 && cols > 0 && cx[1] > cx[0]) {
+				cell = Rect(cx[0], yt, cx[1], yb);
+				GridEzDrawCellText(w, cell, "Total", font, :SColorText, .HorzAlign, .VertAlign, pad + 2);
 			}
-
 		}
 
-		if(.VertGrid)
-			for(i = 1; i <= cols; i++)
-				w.DrawRect(body.left + i * col_width - 1, body.top, 1, hg, .GridColor);
+		// Body rows sample content (including tree indicators if TreeColumn >= 0)
+		body_rows = (body_btm - body_top) / row_h;
+		if((body_btm - body_top) % row_h > 0)
+			body_rows++;
+		for(bi = 0; bi < body_rows; bi++) {
+			yt = body_top + bi * row_h;
+			yb = min(body_btm, yt + row_h);
+			is_cur = (.HighlightCurRow && bi == 0);
+			row_ink = is_cur ? :SWhite : ink;
 
-		if(.MovingCols)
-		{
-			rt = body;
-			rt.left += col_width + col_width / 3;
-			rt.top += 10;
-			rt.right = rt.left + col_width;
-			rt.bottom = rt.top + header_height;
-			w.DrawRect(rt, :SLtGray);
-			PaintHeader(w, rt, "Moving columns");
+			if(treecol >= 0 && treecol < cols && cx[treecol + 1] > cx[treecol]) {
+				cell = Rect(cx[treecol], yt, cx[treecol + 1], yb);
+				bsz = min(9, max(7, (yb - yt) - 6));
+				indent = 0;
+				has_btn = 0;
+				expanded = 1;
+				txt = "";
+				if(bi == 0) { has_btn = 1; expanded = 1; txt = "Group 1"; }
+				else if(bi == 1) { indent = 1; txt = "Item 1"; }
+				else if(bi == 2) { indent = 1; txt = "Item 2"; }
+				else if(bi == 3) { has_btn = 1; expanded = 0; txt = "Group 2"; }
+				if(txt != "" && yb - yt >= fontcy) {
+					bx = cell.left + 4 + indent * 12;
+					by = yt + (yb - yt - bsz) / 2;
+					if(has_btn && bx + bsz < cell.right)
+						GridEzDrawTreeIcon(w, bx, by, bsz, expanded);
+					tcell = Rect(bx + bsz + 4, yt, cell.right, yb);
+					GridEzDrawCellText(w, tcell, txt, font, row_ink, "ALIGN_LEFT", .VertAlign, pad);
+				}
+			}
 		}
 
-		if(.MovingRows)
-		{
-			rt = body;
-			rt.left += 5;
-			rt.top += 55;
-			rt.right = rt.left + col_width;
-			rt.bottom = rt.top + header_height;
-			w.DrawRect(rt, :SLtGray);
-			PaintHeader(w, rt, "Moving rows");
+		// Grid borders
+		if(.Border != "BORDER_NONE") {
+			// Horizontal lines: top rows
+			for(ri = 1; ri <= vis_top; ri++) {
+				y = r.top + ri * row_h;
+				if(y < r.bottom)
+					GridEzDrawHLine(w, r.left, y - 1, grid_right - r.left, .Border, bcolor);
+			}
+			// Body horizontal lines
+			for(bi = 1; bi < body_rows; bi++) {
+				y = body_top + bi * row_h;
+				if(y < body_btm)
+					GridEzDrawHLine(w, r.left, y - 1, grid_right - r.left, .Border, bcolor);
+			}
+			// Bottom fixed horizontal lines
+			for(bi = 0; bi < vis_btm; bi++) {
+				y = body_btm + bi * row_h;
+				if(y > body_top && y < r.bottom)
+					GridEzDrawHLine(w, r.left, y, grid_right - r.left, .Border, bcolor);
+			}
+			// Vertical lines
+			for(ci = 1; ci <= cols; ci++) {
+				vx = cx[ci] - 1;
+				if(vx >= r.left && vx < r.right)
+					GridEzDrawVLine(w, vx, r.top, r.bottom - r.top, .Border, bcolor);
+			}
+		}
+		else {
+			// Even with BORDER_NONE, draw subtle header separator line in designer
+			if(body_top > r.top && body_top < r.bottom)
+				w.DrawRect(r.left, body_top - 1, grid_right - r.left, 1, :SLtGray);
 		}
 
-		if(.ResizingCols)
-			w.DrawImage(body.left + col_width - 10, 8 + (body.top + 4 * row_height) * .FullColResizing, "GridCtrl:GridCtrl.iml:HorzPos");
-
-		if(.ResizingRows)
-			w.DrawImage((body.left + col_width / 2) * .FullRowResizing, body.top + row_height * 5 + 7, "GridCtrl:GridCtrl.iml:VertPos");
-
-		if(!.AutoHideHorzSb)
-			PaintHorzSb(w, hsb);
-
+		// Badge in bottom-right corner so GridEz is identifiable in layout editor
+		badge = "GridEz";
+		if(treecol >= 0)
+			badge = "GridEz [Tree]";
+		else if(.OneClickEdit)
+			badge = "GridEz [Edit]";
+		bfnt = Arial(10);
+		bsz = GetTextSize(badge, bfnt);
+		if(wd > bsz.cx + 12 && hg > bsz.cy + row_h + 4) {
+			w.DrawRect(r.right - bsz.cx - 8, r.bottom - bsz.cy - 2, bsz.cx + 8, bsz.cy + 2, :SGray);
+			w.DrawText(r.right - bsz.cx - 4, r.bottom - bsz.cy - 1, badge, bfnt, :SYellow);
+		}
 	}
 
 	Sample()
 	{
-		.SetText = "Text";
-		.SetFont = Arial(10).Bold().Italic();
 	}
 };

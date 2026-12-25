@@ -275,6 +275,74 @@ TEST(JoinedCellManagerTest, Add)
 	
 }
 
+TEST(JoinedCellManagerTest, RemoveRows)
+{
+	using namespace lz;
+	GridEz::JoinedCellManager m;
+
+	// Region above, horizontal region on removed row, vertical 1x3, 2x2, region below
+	m.Add(0, 0, 2, 1); // rows [0, 1) - above r=2
+	m.Add(0, 2, 3, 3); // rows [2, 3) - single row on r=2 (should be removed)
+	m.Add(3, 1, 4, 4); // rows [1, 4) - 1x3 spanning r=2 (shrinks to [1, 3))
+	m.Add(4, 2, 6, 4); // rows [2, 4) - 2x2 starting at r=2 (shrinks to [2, 3))
+	m.Add(0, 5, 2, 7); // rows [5, 7) - below r=2 (shifts to [4, 6))
+
+	m.RemoveRows(2, 1);
+	ASSERT_EQ(m.GetCount(), 4);
+	EXPECT_EQ(m[0], Rect(0, 0, 2, 1));
+	EXPECT_EQ(m[1], Rect(0, 4, 2, 6));
+	EXPECT_EQ(m[2], Rect(3, 1, 4, 3));
+	EXPECT_EQ(m[3], Rect(4, 2, 6, 3));
+
+	// Removing row 1 shrinks 1x2 region [1, 3) at col 3 down to 1x1 -> removed!
+	// Region [2, 3) at cols 4..6 shifts up to [1, 2); [4, 6) shifts to [3, 5).
+	m.RemoveRows(1, 1);
+	ASSERT_EQ(m.GetCount(), 3);
+	EXPECT_EQ(m[0], Rect(0, 0, 2, 1));
+	EXPECT_EQ(m[1], Rect(0, 3, 2, 5));
+	EXPECT_EQ(m[2], Rect(4, 1, 6, 2));
+
+	// Range removal [1, 3) removes [1, 2) and shifts [3, 5) to [1, 3).
+	m.RemoveRows(1, 2);
+	ASSERT_EQ(m.GetCount(), 2);
+	EXPECT_EQ(m[0], Rect(0, 0, 2, 1));
+	EXPECT_EQ(m[1], Rect(0, 1, 2, 3));
+}
+
+TEST(GridEzTest, RemoveUpdatesJoinedCells)
+{
+	using namespace lz;
+	GridEz g;
+	g.AddColumn(60);
+	g.AddColumn(60);
+	g.AddColumn(60);
+	g.AddRow("GroupA", "Item1", "10");
+	g.AddRow(nullptr,  "Item2", "20");
+	g.AddRow(nullptr,  "Item3", "30");
+	g.AddRow("Footer", nullptr, "60");
+	g.JoinCells(0, 0, 1, 3); // GroupA across rows 0..2
+	g.JoinCells(0, 3, 2, 1); // Footer across cols 0..1 on row 3
+
+	// Remove anchor row 0: GroupA text should transfer to surviving row (new row 0).
+	g.Remove(0);
+	EXPECT_EQ(g.GetRowCount(), 3);
+	EXPECT_EQ(g.Get0(0, 0), Value("GroupA"));
+	EXPECT_EQ(g.Get0(0, 1), Value("Item2"));
+	EXPECT_EQ(g.Get0(2, 0), Value("Footer"));
+
+	// Remove row 0 again: GroupA shrinks from 1x2 to 1x1 (unjoined), text still preserved.
+	g.Remove(0);
+	EXPECT_EQ(g.GetRowCount(), 2);
+	EXPECT_EQ(g.Get0(0, 0), Value("GroupA"));
+	EXPECT_EQ(g.Get0(0, 1), Value("Item3"));
+	EXPECT_EQ(g.Get0(1, 0), Value("Footer"));
+
+	// Remove row 1 (Footer joined row) cleanly.
+	g.Remove(1);
+	EXPECT_EQ(g.GetRowCount(), 1);
+	EXPECT_EQ(g.Get0(0, 0), Value("GroupA"));
+}
+
 TEST(GridEzTest, AddColumn)
 {
 	using namespace lz;

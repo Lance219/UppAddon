@@ -14,6 +14,7 @@ public:
 	auto end()const{ return joinedCells.end(); }
 	
 	bool RemoveRegionContainsCell(int col, int row);
+	void RemoveRows(int row, int count = 1);
 	
 	String ToString()const{ return joinedCells.ToString(); }
 private:

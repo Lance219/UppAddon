@@ -33,14 +33,39 @@ void GridEz::JoinedCellManager::Add(int leftCol, int topRow, int rightCol, int b
 
 bool GridEz::JoinedCellManager::RemoveRegionContainsCell(int col, int row)
 {
-	bool v = false;
-	for(auto& region : joinedCells)
-		if(region.Contains(col, row))
+	for(int i = 0; i < joinedCells.size(); ++i)
+		if(joinedCells[i].Contains(col, row))
 		{
-			joinedCells.Remove(int(&region - joinedCells.Begin()));
-			v = true;
+			joinedCells.Remove(i);
+			return true;
 		}
-	return v;
+	return false;
+}
+
+void GridEz::JoinedCellManager::RemoveRows(int row, int count)
+{
+	if(count <= 0)
+		return;
+	int end = row + count;
+	auto map_row = [&](int y) {
+		if(y <= row)
+			return y;
+		if(y >= end)
+			return y - count;
+		return row;
+	};
+
+	int j = 0;
+	for(int i = 0; i < joinedCells.size(); ++i) {
+		Rect r = joinedCells[i];
+		r.top = map_row(r.top);
+		r.bottom = map_row(r.bottom);
+		if(r.top < r.bottom && (r.Width() > 1 || r.Height() > 1)) {
+			joinedCells[j] = r;
+			++j;
+		}
+	}
+	joinedCells.SetCount(j);
 }
 
 

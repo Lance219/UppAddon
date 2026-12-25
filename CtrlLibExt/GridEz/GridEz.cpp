@@ -430,7 +430,9 @@ void GridEz::Paint(Draw& w)
 	Rect rect(GetSize());
 	w.DrawRect(rect, SColorPaper());
 
-	if(GetColCount() <= 0 || GetRowCount() == 0 || GetRowCount() < GetFixedRowCount())
+	if(GetColCount() <= 0 || GetRowCount() == 0 ||
+	   GetRowCount() < GetFixedRowCount() ||
+	   GetColCount() < fixedleftcols + fixedrightcols)
 		return;
 
 	PreparePainter();
@@ -629,9 +631,13 @@ void GridEz::DoRowAccumulator()
 GridEz& GridEz::SetRowCount(int n)
 {
 	if(n != GetRowCount() && n >= fixedtoprows + fixedbtmrows) {
+		if(n < GetRowCount())
+			joinedCells.RemoveRows(n, GetRowCount() - n);
 		rows.SetCount(n);
 		if(currow >= n)
 			currow = -1;
+		if(cached_data.who == this)
+			cached_data.who = nullptr;
 		Refresh();
 	}
 
@@ -653,11 +659,7 @@ GridEz& GridEz::SetFixedLeftColCount(int n)
 	ASSERT(n >= 0);
 
 	if(n != fixedleftcols) {
-		if(n + fixedrightcols > this->GetColCount())
-			SetColCount(n + fixedrightcols);
-
 		fixedleftcols = n;
-
 		Refresh();
 	}
 
@@ -669,11 +671,7 @@ GridEz& GridEz::SetFixedRightColCount(int n)
 	ASSERT(n >= 0);
 
 	if(n != fixedrightcols) {
-		if(n + fixedleftcols > this->GetColCount())
-			SetColCount(n + fixedleftcols);
-
 		fixedrightcols = n;
-
 		Refresh();
 	}
 
@@ -851,13 +849,16 @@ GridEz& GridEz::Clear(bool columns)
 
 GridEz& GridEz::ClearNonfixedRows()
 {
-	// to do: update joined cells info
-
 	CancelEdit();
 	currow = -1;
-	if(GetCount() > GetFixedRowCount())
-		rows.Remove(fixedtoprows, GetCount() - GetFixedRowCount());
+	if(GetCount() > GetFixedRowCount()) {
+		int n = GetCount() - GetFixedRowCount();
+		joinedCells.RemoveRows(fixedtoprows, n);
+		rows.Remove(fixedtoprows, n);
+	}
 
+	if(cached_data.who == this)
+		cached_data.who = nullptr;
 	scrolly.Set(0);
 	scrolly.SetTotal(0);
 	Refresh();

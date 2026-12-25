@@ -24,6 +24,8 @@
 		CELL_FORMAT_ITEM(obj, BorderRight, int)\
 		CELL_FORMAT_ITEM(obj, BorderTop, int)\
 		CELL_FORMAT_ITEM(obj, BorderBottom, int)\
+		Self&		Border(int value){\
+					obj.Border(value); return *this; }\
 		Self&		NoBorders(){\
 			obj.BorderTop(BORDER_NONE)\
 				.BorderBottom(BORDER_NONE)\

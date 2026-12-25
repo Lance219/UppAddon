@@ -191,8 +191,20 @@ public:
 	GridEz& NoFitRows() { return FitRows(false); }
 	bool IsFitRows() const { return fitrows; }
 	
-	Self&	HighlightCurRow(bool value){ highlightcurrow = value; return *this; }
+	Self&	HighlightCurRow(bool value = true){ highlightcurrow = value; return *this; }
 	bool	HighligthCurRow()const{ return highlightcurrow; }
+
+	GridEz& AutoHideSb(bool b = true)
+	{
+		autohidesbs = b;
+		if(!b) {
+			scrollx.Show();
+			scrolly.Show();
+		}
+		Refresh();
+		return *this;
+	}
+	bool IsAutoHideSb() const { return autohidesbs; }
 
 	GridEz& DefaultColWidth(int w)
 	{
@@ -569,16 +581,30 @@ GridEz::Row& GridEz::AddHeightedRow(int height, Types&&... args)
 
 inline GridEz& GridEz::Remove(int r)
 {
+	ASSERT(r >= 0 && r < rows.GetCount());
 	if(IsEditing()) {
 		if(editrow == r)
 			CancelEdit();
 		else if(editrow > r)
 			--editrow;
 	}
-	// todo: update joined cells information
+	if(r + 1 < rows.GetCount() && rows[r].DataStorage() == DT_LOCAL &&
+	   rows[r + 1].DataStorage() != DT_EXTERNAL) {
+		for(const Rect& reg : joinedCells) {
+			if(reg.top == r && reg.bottom > r + 1) {
+				if(!rows[r].GetCell(reg.left).IsEmpty() &&
+				   rows[r + 1].GetCell(reg.left).IsEmpty()) {
+					rows[r + 1].At(reg.left) = std::move(rows[r].At(reg.left));
+				}
+			}
+		}
+	}
+	joinedCells.RemoveRows(r, 1);
 	rows.Remove(r);
 	if(currow >= r)
 		currow = currow == r ? -1 : currow - 1;
+	if(cached_data.who == this)
+		cached_data.who = nullptr;
 	Refresh();
 	return *this;
 }
