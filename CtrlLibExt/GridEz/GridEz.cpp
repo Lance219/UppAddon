@@ -37,6 +37,11 @@ GridEz::GridEz()
 	colcanresize = true;
 	oneclickedit = false;
 	accepting_edit = false;
+	multiselect = false;
+	drag_selecting = false;
+	drag_moved = false;
+	drag_add_mode = false;
+	drag_toggle_val = true;
 	autohidesbs = true;
 	SetPaintAsFocused(*this, false);
 	
@@ -113,7 +118,287 @@ void GridEz::TreeChanged()
 		currow = visible;
 		ScrollInto(currow);
 	}
+	if(multiselect && !selected_rows.IsEmpty()) {
+		Upp::Index<int> kept;
+		bool changed = false;
+		for(int i = 0; i < selected_rows.GetCount(); ++i) {
+			int r = selected_rows[i];
+			if(IsSelectableRow(r))
+				kept.Add(r);
+			else
+				changed = true;
+		}
+		if(changed) {
+			selected_rows = pick(kept);
+			if(WhenSelection)
+				WhenSelection();
+		}
+	}
 	Refresh();
+}
+
+bool GridEz::IsSelectableRow(int row) const
+{
+	return row >= 0 && row < GetCount() &&
+	       (IsFixedRowWantCursor() || !IsFixedRow(row)) &&
+	       VisibleAncestor(row) == row;
+}
+
+GridEz& GridEz::AllowMultipleRowSelection(bool b)
+{
+	if(multiselect == b)
+		return *this;
+	multiselect = b;
+	drag_selecting = false;
+	drag_moved = false;
+	drag_base_selection.Clear();
+	if(!multiselect) {
+		selected_rows.Clear();
+		select_anchor = -1;
+	}
+	else if(selected_rows.IsEmpty() && IsSelectableRow(currow)) {
+		selected_rows.Add(currow);
+		select_anchor = currow;
+	}
+	Refresh();
+	return *this;
+}
+
+bool GridEz::IsSelected(int row) const
+{
+	if(!IsSelectableRow(row))
+		return false;
+	if(multiselect)
+		return selected_rows.Find(row) >= 0;
+	return IsCurRow(row);
+}
+
+GridEz& GridEz::Select(int row, bool sel)
+{
+	if(!IsSelectableRow(row))
+		return *this;
+	if(!multiselect) {
+		if(sel)
+			SetCursor(row);
+		else if(currow == row) {
+			currow = -1;
+			Refresh();
+		}
+		return *this;
+	}
+	bool changed = false;
+	if(sel) {
+		if(selected_rows.Find(row) < 0) {
+			selected_rows.Add(row);
+			changed = true;
+		}
+		select_anchor = row;
+	}
+	else {
+		int k = selected_rows.Find(row);
+		if(k >= 0) {
+			selected_rows.Remove(k);
+			changed = true;
+		}
+	}
+	if(changed) {
+		Refresh();
+		if(WhenSelection)
+			WhenSelection();
+	}
+	return *this;
+}
+
+GridEz& GridEz::SelectRange(int from, int to, bool sel)
+{
+	if(GetCount() <= 0)
+		return *this;
+	if(from > to)
+		std::swap(from, to);
+	from = max(0, from);
+	to = min(GetCount() - 1, to);
+	if(!multiselect) {
+		if(sel && IsSelectableRow(to))
+			SetCursor(to);
+		return *this;
+	}
+	bool changed = false;
+	for(int r = from; r <= to; ++r) {
+		if(!IsSelectableRow(r))
+			continue;
+		int k = selected_rows.Find(r);
+		if(sel && k < 0) {
+			selected_rows.Add(r);
+			changed = true;
+		}
+		else if(!sel && k >= 0) {
+			selected_rows.Remove(k);
+			changed = true;
+		}
+	}
+	if(changed) {
+		Refresh();
+		if(WhenSelection)
+			WhenSelection();
+	}
+	return *this;
+}
+
+GridEz& GridEz::SelectAll(bool sel)
+{
+	if(!sel)
+		return ClearSelection();
+	if(!multiselect)
+		return *this;
+	int first = IsFixedRowWantCursor() ? 0 : GetIndexOfFirstNonfixedRow();
+	int last = IsFixedRowWantCursor() ? GetCount() - 1 : GetIndexOfLastNonfixedRow();
+	if(first > last)
+		return *this;
+	return SelectRange(first, last, true);
+}
+
+GridEz& GridEz::ClearSelection()
+{
+	bool changed = !selected_rows.IsEmpty();
+	selected_rows.Clear();
+	select_anchor = -1;
+	drag_selecting = false;
+	drag_moved = false;
+	drag_base_selection.Clear();
+	if(changed) {
+		Refresh();
+		if(WhenSelection)
+			WhenSelection();
+	}
+	return *this;
+}
+
+int GridEz::GetSelectedCount() const
+{
+	if(!multiselect)
+		return IsSelectableRow(currow) ? 1 : 0;
+	int cnt = 0;
+	for(int i = 0; i < selected_rows.GetCount(); ++i)
+		if(IsSelectableRow(selected_rows[i]))
+			++cnt;
+	return cnt;
+}
+
+Vector<int> GridEz::GetSelectedRows() const
+{
+	Vector<int> out;
+	if(!multiselect) {
+		if(IsSelectableRow(currow))
+			out.Add(currow);
+		return out;
+	}
+	for(int i = 0; i < selected_rows.GetCount(); ++i) {
+		int r = selected_rows[i];
+		if(IsSelectableRow(r))
+			out.Add(r);
+	}
+	Upp::Sort(out);
+	return out;
+}
+
+void GridEz::ShiftSelectionOnInsert(int index)
+{
+	if(select_anchor >= index)
+		++select_anchor;
+	if(selected_rows.IsEmpty())
+		return;
+	Upp::Index<int> shifted;
+	for(int i = 0; i < selected_rows.GetCount(); ++i) {
+		int r = selected_rows[i];
+		shifted.Add(r >= index ? r + 1 : r);
+	}
+	selected_rows = pick(shifted);
+}
+
+void GridEz::ShiftSelectionOnRemove(int index)
+{
+	if(select_anchor == index)
+		select_anchor = -1;
+	else if(select_anchor > index)
+		--select_anchor;
+	if(selected_rows.IsEmpty())
+		return;
+	Upp::Index<int> shifted;
+	bool removed = false;
+	for(int i = 0; i < selected_rows.GetCount(); ++i) {
+		int r = selected_rows[i];
+		if(r == index) {
+			removed = true;
+			continue;
+		}
+		shifted.Add(r > index ? r - 1 : r);
+	}
+	selected_rows = pick(shifted);
+	if(removed && WhenSelection)
+		WhenSelection();
+}
+
+void GridEz::UpdateSelectionAfterMove(int old_row, dword mod_flags)
+{
+	if(!multiselect || !IsSelectableRow(currow))
+		return;
+	bool shift = (mod_flags & Upp::K_SHIFT) != 0;
+	bool ctrl = (mod_flags & Upp::K_CTRL) != 0;
+
+	if(ctrl && !shift) {
+		// Ctrl + navigation moves focus cursor only; selection stays intact.
+		return;
+	}
+	if(shift) {
+		if(!IsSelectableRow(select_anchor))
+			select_anchor = IsSelectableRow(old_row) ? old_row : currow;
+		if(!ctrl)
+			selected_rows.Clear();
+		int lo = min(select_anchor, currow);
+		int hi = max(select_anchor, currow);
+		for(int r = lo; r <= hi; ++r) {
+			if(IsSelectableRow(r) && selected_rows.Find(r) < 0)
+				selected_rows.Add(r);
+		}
+	}
+	else {
+		selected_rows.Clear();
+		selected_rows.Add(currow);
+		select_anchor = currow;
+	}
+	Refresh();
+	if(WhenSelection)
+		WhenSelection();
+}
+
+void GridEz::ApplyDragRange(int target_row)
+{
+	if(!IsSelectableRow(target_row))
+		return;
+	if(!IsSelectableRow(select_anchor))
+		select_anchor = target_row;
+
+	Upp::Index<int> next;
+	if(drag_add_mode) {
+		for(int i = 0; i < drag_base_selection.GetCount(); ++i)
+			next.Add(drag_base_selection[i]);
+	}
+	int lo = min(select_anchor, target_row);
+	int hi = max(select_anchor, target_row);
+	for(int r = lo; r <= hi; ++r) {
+		if(!IsSelectableRow(r))
+			continue;
+		int k = next.Find(r);
+		if(!drag_add_mode || drag_toggle_val) {
+			if(k < 0)
+				next.Add(r);
+		}
+		else {
+			if(k >= 0)
+				next.Remove(k);
+		}
+	}
+	selected_rows = pick(next);
 }
 
 void GridEz::PlaceEditCtrl()
@@ -170,6 +455,8 @@ void GridEz::EndEdit()
 	if(had_focus && IsWantFocus())
 		SetFocus();
 	Refresh();
+	if(WhenEndEdit)
+		WhenEndEdit();
 }
 
 bool GridEz::StartEdit(int row, int col)
@@ -201,6 +488,13 @@ bool GridEz::StartEdit(int row, int col)
 
 	currow = row;
 	curcol = (int16)col;
+	if(multiselect && (selected_rows.GetCount() != 1 || selected_rows.Find(row) < 0)) {
+		selected_rows.Clear();
+		selected_rows.Add(row);
+		select_anchor = row;
+		if(WhenSelection)
+			WhenSelection();
+	}
 	ScrollInto(row);
 	if(!IsFitColumns())
 		scrollx.Set(CellMap().col.MakeVisible(col));
@@ -319,6 +613,10 @@ GridEz& GridEz::SetCursor(int row)
 {
 	if(row >= 0 && row < GetCount()) {
 		currow = VisibleAncestor(row);
+		if(multiselect && selected_rows.IsEmpty() && IsSelectableRow(currow)) {
+			selected_rows.Add(currow);
+			select_anchor = currow;
+		}
 		Refresh();
 	}
 	return *this;
@@ -414,15 +712,22 @@ void GridEz::DetermineCellFormat(const CellFormat& rowf, const CellFormat& colf,
 {
 	di.Compose(rowf, colf, gridf);
 
-	if(IsCurRow(di.row) && HighligthCurRow()) {
-		di.Ink(HasFocus() || IsPaintAsFocused(*this) ? SColorHighlightText() : SBlack());
-		di.Paper(HasFocus() || IsPaintAsFocused(*this) ? SColorHighlight()
-		                                               : Blend(SColorDisabled, SColorPaper));
+	bool focused = HasFocus() || IsPaintAsFocused(*this);
+	bool row_selected = multiselect ? IsSelected(di.row) : IsCurRow(di.row);
+	bool cur_unselected = multiselect && IsCurRow(di.row) && !row_selected && IsSelectableRow(di.row);
+
+	if(row_selected && HighligthCurRow()) {
+		di.Ink(focused ? SColorHighlightText() : SBlack());
+		di.Paper(focused ? SColorHighlight()
+		                 : Blend(SColorDisabled, SColorPaper));
+	}
+	else if(cur_unselected && HighligthCurRow()) {
+		di.Paper(Blend(SColorHighlight(), SColorPaper(), focused ? 185 : 220));
 	}
 	else if(IsFixedRow(di.row) || IsFixedCol(di.col))
 		di.Paper(SColorFace());
 
-	if(WhenRowColor && IsRowInE(di.row) && !IsCurRow(di.row)) {
+	if(WhenRowColor && IsRowInE(di.row) && !row_selected && !cur_unselected) {
 		Color ink = di.Ink();
 		Color paper = di.Paper();
 		WhenRowColor(di.row - GetFixedTopRowCount(), ink, paper, 0);
@@ -771,6 +1076,11 @@ GridEz::Row& GridEz::InsertRow(int index, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
+	if(index < GetCount() - 1) {
+		if(currow >= index)
+			++currow;
+		ShiftSelectionOnInsert(index);
+	}
 	if(height != DEFAULT_ROW_HEIGHT)
 		p->Height(height);
 	return *p;
@@ -781,6 +1091,11 @@ GridEz::Row& GridEz::InsertExternalRow(int index, uint64 rowid, int height)
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	ASSERT(rowid != uint64(-1));
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
+	if(index < GetCount() - 1) {
+		if(currow >= index)
+			++currow;
+		ShiftSelectionOnInsert(index);
+	}
 	return (*p).StoreDataIDAndHeight(rowid, height);
 }
 
@@ -840,6 +1155,11 @@ GridEz& GridEz::Clear(bool columns)
 	CancelEdit();
 	currow = -1;
 	curcol = -1;
+	selected_rows.Clear();
+	select_anchor = -1;
+	drag_selecting = false;
+	drag_moved = false;
+	drag_base_selection.Clear();
 	rows.Clear();
 	joinedCells.Clear();
 	scrollx.Set(0);
@@ -851,6 +1171,8 @@ GridEz& GridEz::Clear(bool columns)
 	if(columns)
 		cols.Clear();
 
+	if(cached_data.who == this)
+		cached_data.who = nullptr;
 	Refresh();
 	return *this;
 }
@@ -859,6 +1181,11 @@ GridEz& GridEz::ClearNonfixedRows()
 {
 	CancelEdit();
 	currow = -1;
+	selected_rows.Clear();
+	select_anchor = -1;
+	drag_selecting = false;
+	drag_moved = false;
+	drag_base_selection.Clear();
 	if(GetCount() > GetFixedRowCount()) {
 		int n = GetCount() - GetFixedRowCount();
 		joinedCells.RemoveRows(fixedtoprows, n);
@@ -896,7 +1223,8 @@ void GridEz::LeftDown(Point p, dword flags)
 		return;
 	}
 
-	if(cached_data.resizing_rc != -1) {
+	bool resizing = (cached_data.resizing_rc != -1);
+	if(resizing) {
 		SetCapture();
 		if(cached_data.is_row) {
 			cached_data.orig_position = p.y;
@@ -914,6 +1242,8 @@ void GridEz::LeftDown(Point p, dword flags)
 		}
 		cached_data.orig_position = cached_data.is_row ? p.y : p.x;
 	}
+
+	int old_currow = currow;
 	bool row_changed = false;
 	if(cp.row != -1 && cp.row != currow && (IsFixedRowWantCursor() || !IsFixedRow(cp.row))) {
 		currow = cp.row;
@@ -930,10 +1260,67 @@ void GridEz::LeftDown(Point p, dword flags)
 	if(IsWantFocus())
 		SetFocus();
 
+	bool ctrl = (flags & Upp::K_CTRL) != 0;
+	bool shift = (flags & Upp::K_SHIFT) != 0;
+	bool sel_changed = false;
+
+	if(multiselect && !resizing && IsSelectableRow(cp.row)) {
+		drag_start_row = cp.row;
+		drag_start_col = (int16)cp.col;
+		drag_moved = false;
+		drag_base_selection.Clear();
+
+		if(ctrl && shift) {
+			for(int i = 0; i < selected_rows.GetCount(); ++i)
+				drag_base_selection.Add(selected_rows[i]);
+			if(!IsSelectableRow(select_anchor))
+				select_anchor = IsSelectableRow(old_currow) ? old_currow : cp.row;
+			drag_add_mode = true;
+			drag_toggle_val = true;
+			drag_moved = true;
+			ApplyDragRange(cp.row);
+			sel_changed = true;
+		}
+		else if(shift) {
+			if(!IsSelectableRow(select_anchor))
+				select_anchor = IsSelectableRow(old_currow) ? old_currow : cp.row;
+			drag_add_mode = false;
+			drag_toggle_val = true;
+			drag_moved = true;
+			ApplyDragRange(cp.row);
+			sel_changed = true;
+		}
+		else if(ctrl) {
+			for(int i = 0; i < selected_rows.GetCount(); ++i)
+				drag_base_selection.Add(selected_rows[i]);
+			bool now_sel = selected_rows.Find(cp.row) < 0;
+			select_anchor = cp.row;
+			drag_add_mode = true;
+			drag_toggle_val = now_sel;
+			ApplyDragRange(cp.row);
+			sel_changed = true;
+		}
+		else {
+			if(selected_rows.GetCount() != 1 || selected_rows.Find(cp.row) < 0)
+				sel_changed = true;
+			selected_rows.Clear();
+			selected_rows.Add(cp.row);
+			select_anchor = cp.row;
+			drag_add_mode = false;
+			drag_toggle_val = true;
+		}
+
+		drag_selecting = true;
+		SetCapture();
+		Refresh();
+	}
+
 	if(row_changed && WhenCursor)
 		WhenCursor();
+	if(sel_changed && WhenSelection)
+		WhenSelection();
 
-	if(oneclickedit && !HasCapture() && cp.row >= 0 && cp.col >= 0)
+	if(!multiselect && oneclickedit && !HasCapture() && cp.row >= 0 && cp.col >= 0)
 		StartEdit(cp.row, cp.col);
 
 	if(WhenLeftClick) {
@@ -941,8 +1328,39 @@ void GridEz::LeftDown(Point p, dword flags)
 	}
 }
 
+void GridEz::LeftUp(Point p, dword flags)
+{
+	if(drag_selecting) {
+		bool should_edit = oneclickedit && !drag_moved &&
+		                   !(flags & (Upp::K_CTRL | Upp::K_SHIFT)) &&
+		                   drag_start_row >= 0 && drag_start_col >= 0;
+		int er = drag_start_row;
+		int ec = drag_start_col;
+		drag_selecting = false;
+		drag_moved = false;
+		drag_base_selection.Clear();
+		if(HasCapture())
+			ReleaseCapture();
+		if(should_edit)
+			StartEdit(er, ec);
+		return;
+	}
+	if(HasCapture())
+		ReleaseCapture();
+}
+
+void GridEz::CancelMode()
+{
+	drag_selecting = false;
+	drag_moved = false;
+	drag_base_selection.Clear();
+	Ctrl::CancelMode();
+}
+
 void GridEz::LeftDouble(Point p, dword flags)
 {
+	if(multiselect && (flags & (Upp::K_CTRL | Upp::K_SHIFT)))
+		return;
 	auto cp = GridToCell(p);
 	if(cp.col == treecol && HasChildren(cp.row)) {
 		// A double click starts with LeftDown, which already handles the button.
@@ -963,12 +1381,22 @@ void GridEz::LeftDouble(Point p, dword flags)
 void GridEz::RightDown(Point p, dword)
 {
 	auto cp = GridToCell(p);
-	if(cp.row >= 0 && !IsFixedRow(cp.row) && cp.row != currow) {
+	if(cp.row >= 0 && !IsFixedRow(cp.row)) {
 		if(AcceptEdit()) {
+			bool row_changed = (cp.row != currow);
 			currow = cp.row;
+			bool sel_changed = false;
+			if(multiselect && !IsSelected(cp.row)) {
+				selected_rows.Clear();
+				selected_rows.Add(cp.row);
+				select_anchor = cp.row;
+				sel_changed = true;
+			}
 			Refresh();
-			if(WhenCursor)
+			if(row_changed && WhenCursor)
 				WhenCursor();
+			if(sel_changed && WhenSelection)
+				WhenSelection();
 		}
 	}
 	if(WhenBar)
@@ -1016,6 +1444,33 @@ void GridEz::MouseMove(Point p, dword flags)
 					ResizeCol(cached_data.resizing_rc,
 					          new_position - cached_data.orig_position);
 				}
+			}
+		}
+		else if(drag_selecting && multiselect) {
+			const auto& map = CellMap();
+			int target = map.GetRowIndexAt(p.y);
+			int first = IsFixedRowWantCursor() ? 0 : GetIndexOfFirstNonfixedRow();
+			int last = IsFixedRowWantCursor() ? GetCount() - 1 : GetIndexOfLastNonfixedRow();
+			if(target < 0 || !IsSelectableRow(target)) {
+				if(p.y < map.row.dimA && currow > first) {
+					for(int r = currow - 1; r >= first; --r)
+						if(IsSelectableRow(r)) { target = r; break; }
+				}
+				else if(p.y >= map.row.dimA + map.row.dimE && currow >= 0 && currow < last) {
+					for(int r = currow + 1; r <= last; ++r)
+						if(IsSelectableRow(r)) { target = r; break; }
+				}
+			}
+			if(IsSelectableRow(target) && target != currow) {
+				drag_moved = true;
+				currow = target;
+				ScrollInto(currow);
+				ApplyDragRange(currow);
+				Refresh();
+				if(WhenCursor)
+					WhenCursor();
+				if(WhenSelection)
+					WhenSelection();
 			}
 		}
 	}
@@ -1098,6 +1553,8 @@ bool GridEz::Key(dword key, int flags)
 					if(GetCount() > before)
 						MoveRow(1);
 				}
+				if(multiselect)
+					UpdateSelectionAfterMove(old_row, 0);
 				if(oneclickedit && currow >= 0 && col >= 0)
 					StartEdit(currow, col);
 			}
@@ -1142,6 +1599,18 @@ bool GridEz::Key(dword key, int flags)
 		}
 	}
 
+	if(multiselect && key == Upp::K_CTRL_A) {
+		SelectAll(true);
+		return true;
+	}
+
+	if(multiselect && IsSelectableRow(currow) &&
+	   (key == Upp::K_CTRL_SPACE ||
+	    (key == Upp::K_SPACE && !IsTreeRow(currow) && (curcol < 0 || !cols[curcol].Edit())))) {
+		Select(currow, !IsSelected(currow));
+		return true;
+	}
+
 	if(currow >= 0 && curcol >= 0 &&
 	   ((key >= ' ' && key < Upp::K_CHAR_LIM) || key == Upp::K_SHIFT_SPACE ||
 	    key == Upp::K_BACKSPACE)) {
@@ -1152,25 +1621,36 @@ bool GridEz::Key(dword key, int flags)
 		}
 	}
 
+	if(!(key & Upp::K_ALT)) {
+		dword mods = key & (Upp::K_SHIFT | Upp::K_CTRL);
+		dword base = key & ~(Upp::K_SHIFT | Upp::K_CTRL);
+		if(!mods || multiselect) {
+			int old_row = currow;
+			bool handled = false;
+			switch(base) {
+			case K_DOWN:       handled = NextRow(); break;
+			case K_UP:         handled = PrevRow(); break;
+			case K_PAGEUP:     handled = PageUp(); break;
+			case K_PAGEDOWN:   handled = PageDown(); break;
+			case Upp::K_HOME:  handled = MoveEdge(-1); break;
+			case Upp::K_END:   handled = MoveEdge(1); break;
+			default: break;
+			}
+			if(handled) {
+				if(multiselect)
+					UpdateSelectionAfterMove(old_row, mods);
+				return true;
+			}
+		}
+	}
+
 	switch(key) {
-
-	case K_DOWN:
-		return NextRow();
-
-	case K_UP:
-		return PrevRow();
 
 	case K_LEFT:
 		return PrevColumn();
 
 	case K_RIGHT:
 		return NextColumn();
-
-	case K_PAGEUP:
-		return PageUp();
-
-	case K_PAGEDOWN:
-		return PageDown();
 	}
 
 	return Ctrl::Key(key, flags);
@@ -1309,6 +1789,33 @@ bool GridEz::MovePage(int direction)
 	Refresh();
 	if(currow != old_currow && WhenCursor)
 		WhenCursor();
+	return true;
+}
+
+bool GridEz::MoveEdge(int direction)
+{
+	const auto& axis = CellMap().row;
+	int first = IsFixedRowWantCursor() ? 0 : fixedtoprows;
+	int last = IsFixedRowWantCursor() ? GetCount() - 1 : GetCount() - fixedbtmrows - 1;
+	if(first > last)
+		return true;
+
+	int target = -1;
+	if(direction < 0) {
+		for(int r = first; r <= last; ++r)
+			if(axis.width(r) > 0) { target = r; break; }
+	}
+	else {
+		for(int r = last; r >= first; --r)
+			if(axis.width(r) > 0) { target = r; break; }
+	}
+	if(target >= 0 && target != currow) {
+		currow = target;
+		scrolly.Set(axis.MakeVisible(currow));
+		Refresh();
+		if(WhenCursor)
+			WhenCursor();
+	}
 	return true;
 }
 

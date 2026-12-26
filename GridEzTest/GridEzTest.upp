@@ -7,6 +7,7 @@ file
 	Test1.h,
 	Test1.cpp,
 	Tree.cpp,
+	MultiSelect.cpp,
 	GridEzTest.cpp;
 
 mainconfig

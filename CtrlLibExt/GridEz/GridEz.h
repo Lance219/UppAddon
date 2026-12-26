@@ -14,9 +14,11 @@ class GridEz : public Ctrl {
 public:
 //	Image  MouseEvent(int event, Point p, int zdelta, dword keyflags)override;
 	void LeftDown(Point p, dword) override;
+	void LeftUp(Point p, dword) override;
 	void LeftDouble(Point p, dword) override;
 	void RightDown(Point p, dword flags) override;
 	void MouseMove(Point p, dword) override;
+	void CancelMode() override;
 	Image CursorImage(Point p, dword) override;
 	void MouseWheel(Point p, int zdelta, dword keyflags) override;
 
@@ -174,6 +176,16 @@ public:
 		return *this;
 	}
 	bool IsOneClickEdit() const { return oneclickedit; }
+
+	GridEz& AllowMultipleRowSelection(bool b = true);
+	bool    IsMultipleRowSelectionAllowed() const { return multiselect; }
+	bool    IsSelected(int row) const;
+	GridEz& Select(int row, bool sel = true);
+	GridEz& SelectRange(int from, int to, bool sel = true);
+	GridEz& SelectAll(bool sel = true);
+	GridEz& ClearSelection();
+	int     GetSelectedCount() const;
+	Vector<int> GetSelectedRows() const;
 
 	GridEz& FitColumns(bool fit = true)
 	{
@@ -427,6 +439,12 @@ private:
 	void PlaceEditCtrl();
 	void EndEdit();
 	bool MoveEdit(int direction);
+	bool IsSelectableRow(int row) const;
+	void UpdateSelectionAfterMove(int old_row, dword mod_flags);
+	void ApplyDragRange(int target_row);
+	void ShiftSelectionOnInsert(int index);
+	void ShiftSelectionOnRemove(int index);
+	bool MoveEdge(int direction);
 
 	void AddRowHelper(Vector<Cell>&) {}
 
@@ -449,7 +467,9 @@ public:
 	Gate1<CellPainter&> WhenPaintingCell;
 	Upp::Gate<int, int> WhenBeforeEdit;
 	Upp::Gate<int, int, const Value&> WhenAcceptEdit;
+	Event<> WhenEndEdit;
 	Event<> WhenCursor;
+	Event<> WhenSelection;
 	Event<> WhenAppendRow;
 	Event<Point&, dword> WhenLeftClick;
 	Event<Point&, dword> WhenLeftDouble;
@@ -468,6 +488,11 @@ protected:
 
 	int32 currow;
 	int16 curcol;
+	int32 select_anchor = -1;
+	int32 drag_start_row = -1;
+	int16 drag_start_col = -1;
+	Upp::Index<int> selected_rows;
+	Upp::Index<int> drag_base_selection;
 	uint8 defaultrowheight, defaultcolwidth;
 	uint8 fixedtoprows, fixedbtmrows, fixedleftcols, fixedrightcols;
 
@@ -483,6 +508,11 @@ protected:
 	bool rowcanresize : 1;
 	bool oneclickedit : 1;
 	bool accepting_edit : 1;
+	bool multiselect : 1;
+	bool drag_selecting : 1;
+	bool drag_moved : 1;
+	bool drag_add_mode : 1;
+	bool drag_toggle_val : 1;
 
 	void DoColAccumulator();
 	void DoRowAccumulator();
@@ -613,6 +643,7 @@ inline GridEz& GridEz::Remove(int r)
 	rows.Remove(r);
 	if(currow >= r)
 		currow = currow == r ? -1 : currow - 1;
+	ShiftSelectionOnRemove(r);
 	if(cached_data.who == this)
 		cached_data.who = nullptr;
 	Refresh();
