@@ -10,7 +10,7 @@ public:
 
 	Column() :  width ( DEFAULT_COL_WIDTH ), naturalwidth ( DEFAULT_COL_WIDTH ),
 				datacolumn ( -1 ), scaleweight(0), hidden(false),
-				canresize(true),format(nullptr),edit(nullptr),convert(nullptr) { }
+				canresize(true), owned_edit(false), format(nullptr),edit(nullptr),convert(nullptr) { }
 
 	// Only 0xffff means default. A signed 16-bit cast makes wide columns negative.
 	int Width() const { return width == 0xffff ? DEFAULT_COL_WIDTH : int(width); }
@@ -44,6 +44,7 @@ public:
 		if(edit!=ctrl)
 			CheckRemoveEdit();
 		edit = ctrl;
+		owned_edit = false;
 		return *this;
 	}
 	template <typename T, typename ...Ts>
@@ -53,6 +54,7 @@ public:
 		One<T> c;
 		c.Create(std::forward<Ts>(ts)...);
 		edit = MarkAsOwned(c.Detach());
+		owned_edit = true;
 		return *this;
 	}
 		
@@ -95,9 +97,10 @@ private:
 	{
 		if(edit){
 			edit->Remove();
-			if(IsOwned(edit))
+			if(owned_edit)
 				delete edit;
 			edit = nullptr;
+			owned_edit = false;
 		}
 	}
 
@@ -108,6 +111,7 @@ private:
 	byte		scaleweight;
 	bool		hidden:1;
 	bool		canresize:1;
+	bool		owned_edit:1;
 	CellFormat  format;
 	Ctrl*		edit;
 	const Upp::Convert* convert;

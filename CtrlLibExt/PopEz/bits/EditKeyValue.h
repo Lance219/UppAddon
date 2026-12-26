@@ -12,7 +12,7 @@ class EditKeyValue : public EditField, public Upp::Convert
 {
 public:
 
-	EditKeyValue() : chained(nullptr){ EditField::SetConvert(*this); }
+	EditKeyValue() : chained(nullptr){ SetMatched(false); EditField::SetConvert(*this); }
 
 	Value  Format(const Value& key) const override;
 	Value  Scan(const Value& text) const override;

@@ -38,6 +38,7 @@ GridEz::GridEz()
 	oneclickedit = false;
 	accepting_edit = false;
 	autohidesbs = true;
+	SetPaintAsFocused(*this, false);
 	
 	DefaultRowHeightFromFont().DefaultColWidthFromFont();
 }
