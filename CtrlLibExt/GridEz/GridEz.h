@@ -364,6 +364,15 @@ public:
 	Point GridToFP(Point p) const { return {GridToFPx(p.x), GridToFPy(p.y)}; }
 
 	GridEz& ScrollInto(int row);
+	int     GetScrollY() const { return scrolly; }
+	GridEz& SetScrollY(int pos)
+	{
+		CellMap();
+		scrolly.Set(pos);
+		cached_data.scrolly_changed = true;
+		Refresh();
+		return *this;
+	}
 
 	int GetTotalCy() const
 	{
