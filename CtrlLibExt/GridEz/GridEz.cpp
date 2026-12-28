@@ -36,6 +36,7 @@ GridEz::GridEz()
 	rowcanresize = true; // to default to false
 	colcanresize = true;
 	oneclickedit = false;
+	enterliketab = false;
 	accepting_edit = false;
 	multiselect = false;
 	drag_selecting = false;
@@ -1530,7 +1531,10 @@ bool GridEz::Key(dword key, int flags)
 {
 	if(IsEditing()) {
 		if(key == Upp::K_ENTER) {
-			AcceptEdit();
+			if(enterliketab)
+				MoveEdit(1);
+			else
+				AcceptEdit();
 			return true;
 		}
 		if(key == Upp::K_ESCAPE) {

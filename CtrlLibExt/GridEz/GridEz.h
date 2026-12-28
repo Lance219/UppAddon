@@ -177,6 +177,13 @@ public:
 	}
 	bool IsOneClickEdit() const { return oneclickedit; }
 
+	GridEz& EnterLikeTab(bool b = true)
+	{
+		enterliketab = b;
+		return *this;
+	}
+	bool IsEnterLikeTab() const { return enterliketab; }
+
 	GridEz& AllowMultipleRowSelection(bool b = true);
 	bool    IsMultipleRowSelectionAllowed() const { return multiselect; }
 	bool    IsSelected(int row) const;
@@ -507,6 +514,7 @@ protected:
 	bool colcanresize : 1;
 	bool rowcanresize : 1;
 	bool oneclickedit : 1;
+	bool enterliketab : 1;
 	bool accepting_edit : 1;
 	bool multiselect : 1;
 	bool drag_selecting : 1;

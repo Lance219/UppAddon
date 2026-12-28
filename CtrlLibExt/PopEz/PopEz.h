@@ -286,6 +286,11 @@ struct PopMainEx
 		auto_selected_typed.Clear();
 	}
 
+	bool IsAutoSelected() const
+	{
+		return !auto_selected_typed.IsEmpty();
+	}
+
 	bool HandleAutoSelectedKey ( dword key, int count, PopSlave::PopupHint& hint, bool& send_hint );
 
 	virtual void AcceptSuffix ( const PopSlave::PopupHint& hint, String suffix );
