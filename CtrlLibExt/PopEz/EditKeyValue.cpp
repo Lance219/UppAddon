@@ -34,9 +34,8 @@ Value EditKeyValue::GetData() const
 
 void EditKeyValue::SetKeyValue(const Value& _key, const Value& value)
 {
-	Update();
-	key = _key;
 	EditField::SetText(WString(value));
+	key = _key;
 	SetMatched(true);
 	SetModify();
 	if(HasFocus())
