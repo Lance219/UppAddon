@@ -1,111 +1,135 @@
 #include "../ofx.h"
-#include <cassert>
 
-namespace lz{
+namespace lz {
+
+// Parses OFX timestamps like "20241101000000.000[-5:EDT]", "20241012065958", or "20241012".
+Upp::Time Parser::ParseOfxTime(std::string_view s)
+{
+	auto readint = [](const char*& beg, int len, int& v) {
+		auto r = std::from_chars(beg, beg + len, v);
+		beg += len;
+		return r.ec == std::errc{} && r.ptr == beg;
+	};
+
+	if(auto v = s.find_first_not_of("\t \r\n"); v != s.npos)
+		s.remove_prefix(v);
+	else
+		return Upp::Null;
+
+	if(auto v = s.find_first_of(". [\r\n"); v != s.npos)
+		s.remove_suffix(s.size() - v);
+
+	if(s.length() != 14 && s.length() != 8)
+		return Upp::Null;
+	if(s.find_first_not_of("0123456789") != s.npos)
+		return Upp::Null;
+
+	int y = 0, m = 0, d = 0, h = 0, min = 0, sec = 0;
+	const char* p = s.data();
+	if(!readint(p, 4, y) || !readint(p, 2, m) || !readint(p, 2, d))
+		return Upp::Null;
+	if(s.length() == 14) {
+		if(!readint(p, 2, h) || !readint(p, 2, min) || !readint(p, 2, sec))
+			return Upp::Null;
+	}
+	Upp::Time t(y, m, d, h, min, sec);
+	return t.IsValid() ? t : Upp::Time(Upp::Null);
+}
 
 bool Parser::Parse(Parser::Input& in, Parser::Info& info)
 {
-	if(!ReadHeader(in, info))
-	{
+	if(!ReadHeader(in, info)) {
 		std::string s;
-
 		int c;
-		int count=10;
-		while( --count!=0 && (c=in.read())!=EOF )
-		{
-			s += (char)c;
-		}
+		for(int count = 0; count < 10 && (c = in.read()) != EOF; ++count)
+			s += static_cast<char>(c);
 		info.Error("Error reading ofx header:...'{}'", s);
 		return false;
 	}
 	return ParseSGML(in, info);
 }
 
-// attempt to read pass the expected tag 'tag', if input has
-// something else, the Input 'in' will be significantly restored to
-// the state before the failed read.
-//
-// for example, if input 
-// '\n  <OFX>...'
-// is passed to this function with 'tag'="STMTTRN"
-// false will be returned, input will be
-// '<OFX>...'
-// i.e. the skipped whitespace is not restored, otherwise the input
-// can be used to test for another tag, etc.
-//
-bool Parser::ReadTag(Input& in, Info&, const char * tag)
+bool Parser::ReadTag(Input& in, Info&, const char* tag)
 {
-	assert(IndexOfTag(tag)!=-1);
-	if(in.skip_spaces()!='<')
-	{
+	assert(IndexOfTag(tag) != -1);
+	if(in.skip_spaces() != '<')
 		return false;
-	}
 	auto pos = in.tellg();
-	in.advance(); // read pass '<'
-	size_t i=0;
-	int c;
+	in.advance();
+	size_t i = 0;
 	auto taglen = std::string_view(tag).length();
-	while( i<taglen && (c=in.peek())==tag[i])
-	{
+	while(i < taglen && in.peek() == static_cast<unsigned char>(tag[i])) {
 		++i;
 		in.advance();
 	}
-	if(i==taglen) {
+	if(i == taglen) {
 		int ch = in.read();
 		if(ch == '>')
 			return true;
-		if(ch != EOF && isspace(ch)) {
+		if(ch != EOF && std::isspace(static_cast<unsigned char>(ch))) {
 			while((ch = in.read()) != EOF && ch != '>')
 				;
 			if(ch == '>')
 				return true;
 		}
 	}
-	
+
 	in.seekg(pos);
 	return false;
 }
 
-// return -1 on invalid tag
-//        [0, tag_count), an open tag with return value as the index
-//        other negative value 'r', an close tag with '-r+2' as the index
-int  Parser::ReadTag(Input& in, Info&)
+int Parser::ReadTag(Input& in, Info&)
 {
 	std::string tag;
 	bool close = false;
-	
-	if(in.skip_spaces()!='<')
-	{
+
+	if(in.skip_spaces() != '<')
 		return -1;
-	}
-	in.advance(); // read pass '<'
-	if(in.peek()=='/'){
+	in.advance();
+	if(in.peek() == '/') {
 		close = true;
 		in.advance();
 	}
-	
+
 	int c;
-	while( (c=in.read())!=EOF && c!='>' && !isspace(c) )
-	{
-		tag += (char)c;
-	}
-	while(c!=EOF && c!='>')
-	{
+	while((c = in.read()) != EOF && c != '>' && !std::isspace(static_cast<unsigned char>(c)))
+		tag += static_cast<char>(c);
+	while(c != EOF && c != '>')
 		c = in.read();
-	}
-	if(c!='>')
+	if(c != '>')
 		return -1;
-	
-	int index = IndexOfTag(tag.c_str());
-	return index == -1 ? -1 : close ? -index-2 : index;
+
+	int index = IndexOfTag(tag);
+	return index == -1 ? -1 : close ? -index - 2 : index;
 }
 
-// for now, we skip this segment. 
-// DTSERVER, FID may be interesting to have
-//
 bool Parser::ReadSignOnMsgSRSV1(Input& in, Info&)
 {
 	return SkipToTag(in, "SIGNONMSGSRSV1", true);
+}
+
+static void AppendUtf8(std::string& out, unsigned cp)
+{
+	if(cp == 0 || cp > 0x10FFFFu)
+		return;
+	if(cp < 0x80u) {
+		out += static_cast<char>(cp);
+	}
+	else if(cp < 0x800u) {
+		out += static_cast<char>(0xC0u | (cp >> 6));
+		out += static_cast<char>(0x80u | (cp & 0x3Fu));
+	}
+	else if(cp < 0x10000u) {
+		out += static_cast<char>(0xE0u | (cp >> 12));
+		out += static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+		out += static_cast<char>(0x80u | (cp & 0x3Fu));
+	}
+	else {
+		out += static_cast<char>(0xF0u | (cp >> 18));
+		out += static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu));
+		out += static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+		out += static_cast<char>(0x80u | (cp & 0x3Fu));
+	}
 }
 
 static std::string DecodeXmlEntities(const std::string& src)
@@ -117,13 +141,30 @@ static std::string DecodeXmlEntities(const std::string& src)
 	for(size_t i = 0; i < src.size(); ++i) {
 		if(src[i] == '&') {
 			auto semi = src.find(';', i + 1);
-			if(semi != std::string::npos && semi - i <= 8) {
+			if(semi != std::string::npos && semi - i <= 10) {
 				std::string_view ent(src.data() + i + 1, semi - i - 1);
 				if(ent == "amp")       { out += '&';  i = semi; continue; }
 				if(ent == "lt")        { out += '<';  i = semi; continue; }
 				if(ent == "gt")        { out += '>';  i = semi; continue; }
 				if(ent == "quot")      { out += '"';  i = semi; continue; }
 				if(ent == "apos")      { out += '\''; i = semi; continue; }
+				if(ent.size() >= 2 && ent[0] == '#') {
+					unsigned cp = 0;
+					int base = 10;
+					std::string_view num = ent.substr(1);
+					if(!num.empty() && (num[0] == 'x' || num[0] == 'X')) {
+						base = 16;
+						num.remove_prefix(1);
+					}
+					if(!num.empty()) {
+						auto r = std::from_chars(num.data(), num.data() + num.size(), cp, base);
+						if(r.ec == std::errc{} && r.ptr == num.data() + num.size() && cp > 0) {
+							AppendUtf8(out, cp);
+							i = semi;
+							continue;
+						}
+					}
+				}
 			}
 		}
 		out += src[i];
@@ -135,47 +176,39 @@ std::string Parser::ReadValue(Input& in, bool oneline)
 {
 	std::string s;
 	int c;
-	while( (c=in.peek())!=EOF && c!='<' )
-	{
+	while((c = in.peek()) != EOF && c != '<') {
 		in.advance();
 		if(c == '\r')
 			continue;
-		if(oneline && c=='\n')
+		if(oneline && c == '\n')
 			break;
-		s += (char)c;
+		s += static_cast<char>(c);
 	}
+	while(!s.empty() && s.back() == '\n')
+		s.pop_back();
 	return DecodeXmlEntities(s);
 }
 
-// we only take information that we are interested in
-//
-bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
+bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char* tag)
 {
-	Enter _(false);
-	if( !SkipToTag(in, "CURDEF") )
-	{
+	if(!SkipToTag(in, "CURDEF")) {
 		info.Error("Expecting <{}>", "CURDEF");
 		return false;
 	}
-	_.Log("1");
 	auto& r = info.stmt_hdr().Append();
-	r("CURDEF")=ReadOneLineValue(in).c_str();
-	_.Log("2");
-	if( !SkipToTag(in, "ACCTID") )
-	{
+	r("CURDEF") = ReadOneLineValue(in).c_str();
+
+	if(!SkipToTag(in, "ACCTID")) {
 		info.Error("Expecting <{}>", "ACCTID");
 		return false;
 	}
-	
-	r("ACCTID")=ReadOneLineValue(in).c_str();
-	_.Log("------");
-	_.Log("{}", (const char*)r("ACCTID").Get<String>());
-	_.Log("3");
-	if( !ReadBANKTRANLIST(in, info) )
-	{
+	r("ACCTID") = ReadOneLineValue(in).c_str();
+
+	if(!ReadBANKTRANLIST(in, info)) {
 		info.Error("Error while parsing <{0}>...</{0}>.", "BANKTRANLIST");
 		return false;
 	}
+
 	auto read_balance = [&](const char* bal_tag, const char* amt_col, const char* dt_col) {
 		if(!ReadTag(in, info, bal_tag))
 			return;
@@ -187,209 +220,156 @@ bool Parser::ReadMsgSRSV1(Input& in, Info& info, const char * tag)
 			if(t == IndexOfTag("BALAMT"))
 				r(amt_col) = ReadOneLineValue(in).c_str();
 			else if(t == IndexOfTag("DTASOF"))
-				r(dt_col) = ReadOneLineValue(in).c_str();
+				r(dt_col) = ParseOfxTime(ReadOneLineValue(in));
 			else if(t == -1)
 				ReadValue(in, false);
 		}
 	};
-	_.Log("4");
 	read_balance("LEDGERBAL", "LEDGERBALAMT", "LEDGERBALDTASOF");
-	_.Log("5");
 	read_balance("AVAILBAL", "AVAILBALAMT", "AVAILBALDTASOF");
-	// DO WE WANT TO VALIDATE THE INPUT?
-	_.Log("6");
-	
+
 	return SkipToTag(in, tag, true);
 }
 
-// actually, skip input until the desired tag is read or EOF
-//
-bool Parser::SkipToTag(Input& in, const char * tag, bool close)
+bool Parser::SkipToTag(Input& in, const char* tag, bool close)
 {
-	int c;
-	assert(IndexOfTag(tag)!=-1);
-	while( (c=in.read())!=EOF)
-	{
-		if(c=='<')
-		{
-			if(close && (c=in.read()) != '/')
-			{
-				continue;
+	assert(IndexOfTag(tag) != -1);
+	const std::string_view tv(tag);
+	int c = in.read();
+	while(c != EOF) {
+		if(c == '<') {
+			c = in.read();
+			if(close) {
+				if(c != '/')
+					continue; // re-check c in case c == '<'
+				c = in.read();
 			}
 			size_t i = 0;
-			while( i<std::string_view(tag).length() && (c=in.read())==tag[i] )
-			{
+			while(i < tv.length() && c == static_cast<unsigned char>(tv[i])) {
 				++i;
+				c = in.read();
 			}
-			if(i==std::string_view(tag).length() && in.read()=='>' )
-				return true;
+			if(i == tv.length()) {
+				while(c != EOF && std::isspace(static_cast<unsigned char>(c)))
+					c = in.read();
+				if(c == '>')
+					return true;
+			}
+			continue; // re-check c in case mismatch happened on '<'
 		}
+		c = in.read();
 	}
 	return false;
 }
 
-// it seems we don't need tag_stack with this way of parsing
-// we will skip this one. Note we skip to the open tag <BANKTRANLIST>
-//
 bool Parser::ReadBANKTRANLIST(Input& in, Info& info)
 {
-	Enter _(false);
-	if(! SkipToTag(in, "BANKTRANLIST"))
-	{
-		info.Error("Expecting <{}>","BANKTRANLIST");
+	if(!SkipToTag(in, "BANKTRANLIST")) {
+		info.Error("Expecting <{}>", "BANKTRANLIST");
 		return false;
 	}
-	_.Log("1");
 	const int close_list = IndexOfCloseTag("BANKTRANLIST");
 	const int open_trn = IndexOfTag("STMTTRN");
-	while(in.skip_spaces() == '<')
-	{
+	while(in.skip_spaces() == '<') {
 		int tag = ReadTag(in, info);
 		if(tag == close_list)
 			return true;
-		if(tag == open_trn)
-		{
-			_.Log("2");
+		if(tag == open_trn) {
 			if(!ReadSTMTTRN(in, info))
 				return false;
 		}
-		else
-		{
-			// Skip <DTSTART>, </DTSTART>, <DTEND>, </DTEND>, or any other header/unknown value.
+		else {
 			ReadValue(in, false);
 		}
 	}
 	return false;
 }
 
-// we just past the open tag <STMTTRN>
-// 
 bool Parser::ReadSTMTTRN(Input& in, Info& info)
 {
-	int tag;
-	Enter _(false);
 	auto& r = info.stmt_trans().Append();
-	_.DumP(IndexOfCloseTag("STMTTRN"));
-	while(in.skip_spaces() == '<')
-	{
-		tag = ReadTag(in, info);
+	while(in.skip_spaces() == '<') {
+		int tag = ReadTag(in, info);
 		if(tag == -1) {
-			// Skip value of unknown/unsupported tag (e.g. <CHECKNUM>, <REFNUM>, <SIC>)
 			ReadValue(in, false);
 			continue;
 		}
-		if(tag>=0)
-			_.Log("{}", tags[tag]);
-		else
-			_.Log("{}close {}", tag, tags[-tag-2]);
-		
-		switch(tag)
-		{
-		case IndexOfTag("TRNTYPE"):
+		switch(tag) {
 		case IndexOfTag("DTPOSTED"):
+			r("DTPOSTED") = ParseOfxTime(ReadOneLineValue(in));
+			break;
+		case IndexOfTag("TRNTYPE"):
 		case IndexOfTag("TRNAMT"):
 		case IndexOfTag("FITID"):
 		case IndexOfTag("NAME"):
 		case IndexOfTag("MEMO"):
-			r(tags[tag])=ReadOneLineValue(in).c_str();
+			r(tags[tag]) = ReadValue(in, false).c_str();
 			break;
 		case IndexOfCloseTag("STMTTRN"):
 			return true;
 		}
 	}
-	_.Log("ReadSTMTTRN false");
 	return false;
 }
 
-
 bool Parser::ParseSGML(Input& in, Info& info)
 {
-	Enter _(true);
-	
-	if(!ReadTag(in, info, "OFX")){
-		info.Error("Expecting openning tag <OFX>");
+	if(!ReadTag(in, info, "OFX")) {
+		info.Error("Expecting opening tag <OFX>");
 		return false;
 	}
-	info.tag_stack.push_back(IndexOfTag("OFX"));
-	
-	int tag;
-	while(in.skip_spaces() == '<')
-	{
-		tag = ReadTag(in, info);
-		if(tag == -1)
-		{
+
+	while(in.skip_spaces() == '<') {
+		int tag = ReadTag(in, info);
+		if(tag == -1) {
 			ReadValue(in, false);
 			continue;
 		}
-		switch(tag)
-		{
+		switch(tag) {
 		case IndexOfTag("SIGNONMSGSRSV1"):
-			info.tag_stack.push_back(IndexOfTag("SIGNONMSGSRSV1"));
-			if(!ReadSignOnMsgSRSV1(in, info))
-			{
+			if(!ReadSignOnMsgSRSV1(in, info)) {
 				info.Error("Error parsing <{}>.", tags[IndexOfTag("SIGNONMSGSRSV1")]);
 				return false;
 			}
 			break;
 		case IndexOfTag("CREDITCARDMSGSRSV1"):
 		case IndexOfTag("BANKMSGSRSV1"):
-//			LOG("ParseSGML - xxx MSGSRSV1");
-			_.Log("ParseSGML - xxx MSGSRSV1");
-			//info.tag_stack.push_back(tag);
-			if(!ReadMsgSRSV1(in, info,tags[tag]))
-			{
-				info.Error("Error parsing <{}.>", tags[tag]);
+			if(!ReadMsgSRSV1(in, info, tags[tag])) {
+				info.Error("Error parsing <{}>.", tags[tag]);
 				return false;
 			}
-			_.Log("ParseSGML - xxx MSGSRSV1 OK");
-//			LOG("ParseSGML - xxx MSGSRSV1 OK");
 			break;
-//			info.tag_stack.push_back(IndexOfTag("BANKMSGSRSV1"));
-//			if(!ReadBANKMSGSRSV1(in, info))
-//			{
-//				info.Error("Error parsing <{}.>", tags[IndexOfTag("BANKMSGSRSV1")]);
-//				return false;
-//			}
-//			break;
 		case IndexOfCloseTag("OFX"):
 			return true;
 		}
 	}
-	return false; // we ignore contents after </ofx> if any
+	return false;
 }
 
-// return true on successfully reading the key:value pair
-//
-// this func doesn't know and care if value is empty or valid
-//
 bool Parser::ReadKeyValue(Input& in, int key_index, std::string& value)
 {
 	unsigned i = 0;
 	int c;
 	std::string_view key(keys[key_index]);
-	while(i<key.length() && (c = in.peek()) == key[i]){
-		++i; in.advance();
+	while(i < key.length() && in.peek() == static_cast<unsigned char>(key[i])) {
+		++i;
+		in.advance();
 	}
-	
-	if( i==key.length() && in.peek()==':') // successfully read key,
-	{
+
+	if(i == key.length() && in.peek() == ':') {
 		in.advance();
 		value.clear();
-		while( (c=in.read()) != EOF && c!='\n' )
+		while((c = in.read()) != EOF && c != '\n')
 			if(c != '\r')
-				value += (char)c;
+				value += static_cast<char>(c);
 		return true;
 	}
 	return false;
 }
 
-// return true if no errors are encountered, including no header at all
-//
-// return false on error
-//
 bool Parser::ReadHeader(Input& in, Info& info)
 {
-	unsigned i=0;
+	unsigned i = 0;
 	int c;
 
 	// Skip optional UTF-8 BOM.
@@ -399,17 +379,14 @@ bool Parser::ReadHeader(Input& in, Info& info)
 		if(!(b1 == 0xEF && b2 == 0xBB && b3 == 0xBF))
 			in.seekg(pos);
 	}
-	
-	// we first check if the input is headerless or XML-style (OFX 2.x),
-	// in which case the first nonblank character is '<'
-	while( (c=in.peek())!=EOF && isspace(c) )
-	{
+
+	while((c = in.peek()) != EOF && std::isspace(static_cast<unsigned char>(c))) {
 		++i;
 		in.advance();
 	}
-	
-	if(c=='<') {
-		// Skip XML / OFX 2.x processing instructions (<?xml ...?>, <?OFX ...?>) and comments.
+
+	if(c == '<') {
+		// Skip XML / OFX 2.x processing instructions (<?...?>) and comments (<!--...-->).
 		while(in.skip_spaces() == '<') {
 			auto pos = in.tellg();
 			in.advance();
@@ -423,6 +400,22 @@ bool Parser::ReadHeader(Input& in, Info& info)
 					prev = c;
 				}
 			}
+			else if(next == '!') {
+				in.advance();
+				if(in.read() == '-' && in.read() == '-') {
+					int p1 = 0, p2 = 0;
+					while((c = in.read()) != EOF) {
+						if(p1 == '-' && p2 == '-' && c == '>')
+							break;
+						p1 = p2;
+						p2 = c;
+					}
+				}
+				else {
+					in.seekg(pos);
+					break;
+				}
+			}
 			else {
 				in.seekg(pos);
 				break;
@@ -430,47 +423,54 @@ bool Parser::ReadHeader(Input& in, Info& info)
 		}
 		return true;
 	}
-	if(i!=0) // we expect the input starts with OFXHEADER:, not space
+	if(i != 0)
 		return false;
 
-	std::string value;
-	// actually reading header
-	int indexes[]={IndexOfKey("OFXHEADER"), IndexOfKey("DATA"),
-		IndexOfKey("VERSION"), IndexOfKey("SECURITY"), IndexOfKey("ENCODING"),
-		IndexOfKey("CHARSET"),IndexOfKey("COMPRESSION"),IndexOfKey("OLDFILEUID")
-		,IndexOfKey("NEWFILEUID")
-	};
-	
+	// Parse OFX 1.x header lines (flexible key order).
 	RecordSet hdr;
-	for(int i = 0; i<int(std::size(indexes)); ++i)
-		hdr.AddField(keys[indexes[i]], FT_STRING);
+	for(int k = 0; k < KeysCount(); ++k)
+		hdr.AddField(keys[k], FT_STRING);
 	hdr.PhysicalLayout().Append();
-	
-	for(int i = 0; i<int(std::size(indexes)); ++i){
-		if(!ReadKeyValue(in, indexes[i], value))
+
+	int readCount = 0;
+	while((c = in.peek()) != EOF && c != '<') {
+		if(c == '\r' || c == '\n') {
+			in.advance();
+			if(readCount > 0)
+				break;
+			continue;
+		}
+		std::string keyName;
+		while((c = in.peek()) != EOF && c != ':' && c != '\n' && c != '\r') {
+			keyName += static_cast<char>(c);
+			in.advance();
+		}
+		if(c != ':')
 			return false;
-		hdr(i).Set(value.c_str());
+		in.advance();
+		std::string value;
+		while((c = in.read()) != EOF && c != '\n')
+			if(c != '\r')
+				value += static_cast<char>(c);
+		int ki = IndexOfKey(keyName);
+		if(ki >= 0) {
+			hdr(ki).Set(value.c_str());
+			++readCount;
+		}
 	}
-	info.ds.Add(std::move(hdr),"header");
+	if(readCount == 0)
+		return false;
+	info.ds.Add(std::move(hdr), "header");
 	return true;
 }
 
-//
-//int get_id(Parser::Input& in)
-//{
-//	return -1;
-//}
-
-
-FileInput::FileInput(const char * file)
+FileInput::FileInput(const char* file)
 {
-	fp = fopen(file, "r");
-	if( fp == nullptr ){
-		char buff[100];
-		snprintf(buff, sizeof(buff), "Unable to open file '%s': %s\n",
-			file, strerror(errno));
-		throw std::runtime_error(buff);
+	fp = std::fopen(file, "rb");
+	if(fp == nullptr) {
+		throw std::runtime_error(
+			std::format("Unable to open file '{}': {}", file ? file : "(null)", std::strerror(errno)));
 	}
 }
-	
+
 }

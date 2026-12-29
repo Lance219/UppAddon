@@ -1,21 +1,18 @@
 #include "../DataSet.h"
+#include <charconv>
+#include <cstdlib>
+#include <cstring>
 
-namespace Upp{
-using recordsetIter=lz::RecordSet::Iterator;
+namespace Upp {
+using recordsetIter = lz::RecordSet::Iterator;
 template <>
-inline void IterSwap<recordsetIter> ( recordsetIter i, recordsetIter j )
+inline void IterSwap<recordsetIter>(recordsetIter i, recordsetIter j)
 {
-	lz::RecordSet::DoSwapRecord ( i, j );
+	lz::RecordSet::DoSwapRecord(i, j);
 }
 }
 
 BEGIN_NAMESPACE_LZ
-
-#define RECORDSET_SORT
-#ifdef RECORDSET_SORT
-
-
-
 
 void RecordSet::Sort(const Vector<int>& by)
 {
@@ -25,53 +22,42 @@ void RecordSet::Sort(const Vector<int>& by)
 	if(by.IsEmpty() || recordCount < 2)
 		return;
 
-	Upp::Sort(*this, [&, this](const Record& lhs, const Record& rhs){
+	Upp::Sort(*this, [&, this](const Record& lhs, const Record& rhs) {
 		for(int i = 0; i < by.GetCount(); ++i) {
 			int col = by[i];
 			bool desc = col < 0;
 			int comp = 0;
-	
+
 			if(desc)
 				col = -col;
-	
 			--col;
-	
+
 			FieldDef::FieldValue l = lhs[col], r = rhs[col];
-	
 			if(l.IsNull()) {
-				if(!r.IsNull())
-					comp = -1; // null is less than non-null
-				else
-					comp = 0; // null is same as null
+				comp = r.IsNull() ? 0 : -1;
 			}
-	
 			else if(r.IsNull()) {
-				comp = 1; // null is less than non-null
+				comp = 1;
 			}
-	
+			else if(l.GetFieldDef().GetFieldType() == FT_BIT) {
+				comp = static_cast<int>(l.Get<bit>()) - static_cast<int>(r.Get<bit>());
+			}
 			else {
-				// both are non-null
-				if(l.GetFieldDef().GetFieldType() == FT_BIT)
-					comp = int(l.Get<bit>()) - int(r.Get<bit>());
-				else
-					comp = compare(l.GetFieldDef().GetFieldType(), l.location(), r.location());
+				comp = compare(l.GetFieldDef().GetFieldType(), l.location(), r.location());
 			}
-	
+
 			if(desc)
 				comp = -comp;
-	
 			if(comp < 0)
 				return true;
-			else if(comp > 0)
+			if(comp > 0)
 				return false;
 		}
-	
 		return false;
-		
 	});
 }
 
-Vector<int> RecordSet::ParseSortBy ( const char * sortby)
+Vector<int> RecordSet::ParseSortBy(const char* sortby)
 {
 	Vector<int> fields;
 	if(!sortby)
@@ -89,32 +75,25 @@ Vector<int> RecordSet::ParseSortBy ( const char * sortby)
 	return fields;
 }
 
-
-#endif
-
 String FieldDef::FieldValue::ToString() const
 {
-	return (*this).IsNull() ? String("Null") : Get(String().Cat());
+	String s;
+	return IsNull() ? String("Null") : Get(s);
 }
 
 String SqlFieldValue(FieldDef::FieldValue v)
 {
 	if(v.IsNull())
 		return "NULL";
-
 	String s;
-
 	return SqlFieldValue1(v.Get(s));
 }
 
-// Re: return value:
-// for bit, it's a value (0/1),
-// for other type it's the address where actual value is stored.
-//
 const void* FieldDef::FieldValue::DoGet() const
 {
-	return fldDef->tid == FT_BIT ? (GetBit(base, fldDef->start) ? (void*)1 : (void*)0)
-	                             : const_cast<const char*>(location());
+	return fldDef->tid == FT_BIT
+	           ? (GetBit(base, fldDef->start) ? reinterpret_cast<const void*>(ptruint(1)) : nullptr)
+	           : static_cast<const void*>(location());
 }
 
 void FieldDef::FieldValue::SetNull()
@@ -123,736 +102,282 @@ void FieldDef::FieldValue::SetNull()
 		return;
 	switch(fldDef->tid) {
 	case FT_STRING: reinterpret_cast<String*>(location())->Clear(); break;
-	case FT_BLOB: *reinterpret_cast<Blob*>(location()) = Blob(); break;
-	case FT_VALUE: *reinterpret_cast<Value*>(location()) = Null; break;
+	case FT_DATE:   *reinterpret_cast<Date*>(location()) = Null; break;
+	case FT_TIME:   *reinterpret_cast<Time*>(location()) = Null; break;
+	case FT_BLOB:   *reinterpret_cast<Blob*>(location()) = Blob(); break;
+	case FT_VALUE:  *reinterpret_cast<Value*>(location()) = Null; break;
 	default: break;
 	}
 	MarkAsNotSet();
 }
 
-// the case when inTid==FT_PCHAR has been taken care of elsewhere
-//
+static bool ParseUnsigned64(const char* s, uint64& out)
+{
+	if(!s)
+		return false;
+	while(*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+		++s;
+	const char* end = s + std::strlen(s);
+	auto res = std::from_chars(s, end, out);
+	return res.ec == std::errc{};
+}
+
 static void* SetToBool(void* dest, int id, const void* data)
 {
-	bool v;
-
+	bool v = false;
 	switch(id) {
-
-	case FT_BOOL:
-		v = *(const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-	case FT_UINT8:
-		v = *(const int8*)data != 0;
-		break; // 2 char
-
-	case FT_INT16:
-	case FT_UINT16:
-		v = *(const int16*)data != 0;
-		break;
-
-	case FT_INT32:
-	case FT_UINT32:
-		v = *(const int32*)data != 0;
-		break;
-
-	case FT_INT64:
-	case FT_UINT64:
-		v = *(const int64*)data != 0;
-		break;
-
-	case FT_FLOAT:
-		v = *(const float*)data != 0.;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = *(const double*)data != 0.;
-		break;
-
+	case FT_BOOL:   v = *static_cast<const bool*>(data); break;
+	case FT_INT8:   v = *static_cast<const int8*>(data) != 0; break;
+	case FT_UINT8:  v = *static_cast<const uint8*>(data) != 0; break;
+	case FT_INT16:  v = *static_cast<const int16*>(data) != 0; break;
+	case FT_UINT16: v = *static_cast<const uint16*>(data) != 0; break;
+	case FT_INT32:  v = *static_cast<const int32*>(data) != 0; break;
+	case FT_UINT32: v = *static_cast<const uint32*>(data) != 0; break;
+	case FT_INT64:  v = *static_cast<const int64*>(data) != 0; break;
+	case FT_UINT64: v = *static_cast<const uint64*>(data) != 0; break;
+	case FT_FLOAT:  v = *static_cast<const float*>(data) != 0.0f; break;
+	case FT_DOUBLE: v = *static_cast<const double*>(data) != 0.0; break;
 	case FT_STRING: {
-		const String& s = *(const String*)data;
-
+		const String& s = *static_cast<const String*>(data);
 		if(IsNull(s) || s.IsEmpty())
 			v = false;
 		else if(!ParseBool(s, v))
 			v = true;
-	}
-
-	break;
-
-	case FT_TIME:
-		v = !IsNull(*(const Time*)data);
 		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
+	}
+	case FT_DATE:  v = !IsNull(*static_cast<const Date*>(data)); break;
+	case FT_TIME:  v = !IsNull(*static_cast<const Time*>(data)); break;
 	case FT_PCHAR: {
-		const char* p = (const char*)data;
-
-		if(p == NULL || p[0] == '\0')
+		const char* p = static_cast<const char*>(data);
+		if(!p || p[0] == '\0')
 			v = false;
 		else if(!ParseBool(p, v))
 			v = true;
+		break;
 	}
-
-	break; // char *
-
-	case FT_VALUE:
-		v = (bool)*(Value*)data;
-		break; // u++ value
-
+	case FT_VALUE: v = static_cast<bool>(*static_cast<const Value*>(data)); break;
 	default:
-		throw std::runtime_error("SetToBool from wrong data");
+		throw std::runtime_error("SetToBool from unsupported field type");
 	}
-
-	*(bool*)dest = v;
-
+	*static_cast<bool*>(dest) = v;
 	return dest;
 }
 
-static void* SetToInt1(void* dest, int id, const void* data)
+template <class DestT>
+static void* SetToNumeric(void* dest, int id, const void* data, const char* fnName)
 {
-	int8 v;
-
+	DestT v{};
 	switch(id) {
-
-	case FT_BOOL:
-		v = *(const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-
-	case FT_UINT8:
-		v = *(const int8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-
-	case FT_UINT16:
-		v = (int8) * (const int16*)data;
-		break;
-
-	case FT_INT32:
-
-	case FT_UINT32:
-		v = (int8) * (const int32*)data;
-		break;
-
-	case FT_INT64:
-
-	case FT_UINT64:
-		v = (int8) * (const int64*)data;
-		break;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = (int8) * (const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = (int8) * (const double*)data;
-		break;
-		//	case FT_STRING:
-		//		v=!IsNull(*(String*)data) && !(*(String*)data).IsEmpty();
-		//		break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = (int8)atoi((const char*)data);
-		break; // char *
-
-	case FT_VALUE:
-		v = (int8)(int64) * (const Value*)data;
-		break; // u++ value
-
-	default:
-		throw std::runtime_error("SetToInt1 from wrong data");
-	}
-
-	*(int8*)dest = v;
-
-	return dest;
-}
-
-static void* SetToInt2(void* dest, int id, const void* data)
-{
-	int16 v;
-
-	switch(id) {
-
-	case FT_BOOL:
-		v = (int16) * (const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-
-	case FT_UINT8:
-		v = (int16)(int64) * (const int8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-
-	case FT_UINT16:
-		v = *(const int16*)data;
-		break;
-
-	case FT_INT32:
-
-	case FT_UINT32:
-		v = (int16) * (const int32*)data;
-		break;
-
-	case FT_INT64:
-
-	case FT_UINT64:
-		v = (int16) * (const int64*)data;
-		break;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = (int16) * (const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = (int16) * (const double*)data;
-		break;
-		//	case FT_STRING:
-		//		v=!IsNull(*(String*)data) && !(*(String*)data).IsEmpty();
-		//		break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = (int16)atoi((const char*)data);
-		break; // char *
-
-	case FT_VALUE:
-		v = (int16)(int64) * (const Value*)data;
-		break; // u++ value
-
-	default:
-		throw std::runtime_error("SetToInt2 from wrong data");
-	}
-
-	*(int16*)dest = v;
-
-	return dest;
-}
-
-static void* SetToInt32(void* dest, int id, const void* data)
-{
-	int32 v;
-
-	switch(id) {
-
-	case FT_BOOL:
-		v = (int32) * (const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-
-	case FT_UINT8:
-		v = (int32) * (const int8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-
-	case FT_UINT16:
-		v = (int32) * (const int16*)data;
-		break;
-
-	case FT_INT32:
-
-	case FT_UINT32:
-		v = *(const int32*)data;
-		break;
-
-	case FT_INT64:
-
-	case FT_UINT64:
-		v = (int32) * (const int64*)data;
-		break;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = (int32) * (const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = (int32) * (const double*)data;
-		break;
-		//	case FT_STRING:
-		//		v=!IsNull(*(String*)data) && !(*(String*)data).IsEmpty();
-		//		break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = atoi((const char*)data);
-		break; // char *
-
-	case FT_VALUE:
-		v = (int32)(int64) * (Value*)data;
-		break; // u++ value
-
-	default:
-		throw std::runtime_error("SetToInt32 from wrong data");
-	}
-
-	*(int32*)dest = v;
-
-	return dest;
-}
-
-static void* SetToInt8(void* dest, int id, const void* data)
-{
-	int64 v;
-
-	switch(id) {
-
-	case FT_BOOL:
-		v = (int64) * (const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-
-	case FT_UINT8:
-		v = (int64) * (const int8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-
-	case FT_UINT16:
-		v = (int64) * (const int16*)data;
-		break;
-
-	case FT_INT32:
-
-	case FT_UINT32:
-		v = (int64) * (const int32*)data;
-		break;
-
-	case FT_INT64:
-
-	case FT_UINT64:
-		v = (int64) * (const int64*)data;
-		break;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = (int64) * (const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = (int64) * (const double*)data;
-		break;
-		//	case FT_STRING:
-		//		v=!IsNull(*(String*)data) && !(*(String*)data).IsEmpty();
-		//		break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = Upp::ScanInt64((const char*)data);
-		break; // char *
-
-	case FT_VALUE:
-		v = (int64) * (Value*)data;
-		break; // u++ value
-
-	default:
-		throw std::runtime_error("SetToInt8 from wrong data");
-	}
-
-	*(int64*)dest = v;
-
-	return dest;
-}
-
-static void* SetToFloat(void* dest, int id, const void* data)
-{
-	float v;
-
-	switch(id) {
-
-	case FT_BOOL:
-		v = (float)*(const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-
-	case FT_UINT8:
-		v = (float)*(const int8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-
-	case FT_UINT16:
-		v = (float)*(const int16*)data;
-		break;
-
-	case FT_INT32:
-
-	case FT_UINT32:
-		v = (float)*(const int32*)data;
-		break;
-
-	case FT_INT64:
-
-	case FT_UINT64:
-		v = (float)*(const int64*)data;
-		break;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = *(const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = (float)*(const double*)data;
-		break;
-		//	case FT_STRING:
-		//		v=!IsNull(*(String*)data) && !(*(String*)data).IsEmpty();
-		//		break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = (float)atof((const char*)data);
-		break;
-
-	case FT_VALUE:
-		v = (float)(double)*(Value*)data;
-		break; // u++ value
-
-	default:
-		throw std::runtime_error("SetToInt2 from wrong data");
-	}
-
-	*(float*)dest = v;
-
-	return dest;
-}
-
-static void* SetToDouble(void* dest, int id, const void* data)
-{
-	double v;
-
-	switch(id) {
-
-	case FT_BOOL:
-		v = (double)*(const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-		v = *(const int8*)data;
-		break;
-
-	case FT_UINT8:
-		v = *(const uint8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-		v = *(const int16*)data;
-		break;
-
-	case FT_UINT16:
-		v = *(const uint16*)data;
-		break;
-
-	case FT_INT32:
-		v = *(const int32*)data;
-		break;
-
-	case FT_UINT32:
-		v = *(const uint32*)data;
-		break;
-
-	case FT_INT64:
-		v = (double)*(const int64*)data;
-		break;
-
-	case FT_UINT64:
-		v = (double)*(const uint64*)data;
-		break; // unsigned char
-
-	case FT_FLOAT:
-		v = *(const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v = *(const double*)data;
-		break;
-
+	case FT_BOOL:   v = static_cast<DestT>(*static_cast<const bool*>(data)); break;
+	case FT_INT8:   v = static_cast<DestT>(*static_cast<const int8*>(data)); break;
+	case FT_UINT8:  v = static_cast<DestT>(*static_cast<const uint8*>(data)); break;
+	case FT_INT16:  v = static_cast<DestT>(*static_cast<const int16*>(data)); break;
+	case FT_UINT16: v = static_cast<DestT>(*static_cast<const uint16*>(data)); break;
+	case FT_INT32:  v = static_cast<DestT>(*static_cast<const int32*>(data)); break;
+	case FT_UINT32: v = static_cast<DestT>(*static_cast<const uint32*>(data)); break;
+	case FT_INT64:  v = static_cast<DestT>(*static_cast<const int64*>(data)); break;
+	case FT_UINT64: v = static_cast<DestT>(*static_cast<const uint64*>(data)); break;
+	case FT_FLOAT:  v = static_cast<DestT>(*static_cast<const float*>(data)); break;
+	case FT_DOUBLE: v = static_cast<DestT>(*static_cast<const double*>(data)); break;
 	case FT_STRING: {
-		const String& s = *(const String*)data;
-
-		if(IsNull(s))
-			v = Null;
+		const String& s = *static_cast<const String*>(data);
+		if constexpr(std::is_same_v<DestT, double>) {
+			v = IsNull(s) ? double(Null) : std::strtod(s, nullptr);
+		}
+		else if constexpr(std::is_same_v<DestT, float>) {
+			v = IsNull(s) ? 0.0f : std::strtof(s, nullptr);
+		}
+		else if constexpr(std::is_unsigned_v<DestT>) {
+			uint64 parsed = 0;
+			if(!IsNull(s))
+				ParseUnsigned64(s, parsed);
+			v = static_cast<DestT>(parsed);
+		}
+		else {
+			v = IsNull(s) ? DestT(0) : static_cast<DestT>(Upp::ScanInt64(s));
+		}
+		break;
+	}
+	case FT_PCHAR: {
+		const char* p = static_cast<const char*>(data);
+		if(!p || !*p) {
+			v = DestT(0);
+		}
+		else if constexpr(std::is_floating_point_v<DestT>) {
+			v = static_cast<DestT>(std::strtod(p, nullptr));
+		}
+		else if constexpr(std::is_unsigned_v<DestT>) {
+			uint64 parsed = 0;
+			ParseUnsigned64(p, parsed);
+			v = static_cast<DestT>(parsed);
+		}
+		else {
+			v = static_cast<DestT>(Upp::ScanInt64(p));
+		}
+		break;
+	}
+	case FT_VALUE: {
+		const Value& val = *static_cast<const Value*>(data);
+		if constexpr(std::is_floating_point_v<DestT>)
+			v = static_cast<DestT>(static_cast<double>(val));
 		else
-			v = atof(s);
+			v = static_cast<DestT>(static_cast<int64>(val));
+		break;
 	}
-
-	break;
-		//    case FT_TIME:
-		//    	v=!IsNull(*(Time*)data);
-		//		break;
-		//    case FT_BLOB:
-		//    	v=true;
-		//		break;
-
-	case FT_PCHAR:
-		v = atof((const char*)data);
-		break; // char *
-
-	case FT_VALUE:
-		v = (double)*(Value*)data;
-		break; // u++ value
-
 	default:
-		throw std::runtime_error("SetToDouble from wrong data");
+		throw std::runtime_error(std::string(fnName) + " from unsupported field type");
 	}
-
-	*(double*)dest = v;
-
+	*static_cast<DestT*>(dest) = v;
 	return dest;
 }
 
 static void* SetToString(void* dest, int id, const void* data)
 {
-	String& v = *(String*)dest;
+	String& v = *static_cast<String*>(dest);
 	v.Clear();
-
 	switch(id) {
-
-	case FT_BOOL:
-		v << *(const bool*)data;
-		break; // 1
-
-	case FT_INT8:
-		v << *(const int8*)data;
+	case FT_BOOL:   v << *static_cast<const bool*>(data); break;
+	case FT_INT8:   v << *static_cast<const int8*>(data); break;
+	case FT_UINT8:  v << *static_cast<const uint8*>(data); break;
+	case FT_INT16:  v << *static_cast<const int16*>(data); break;
+	case FT_UINT16: v << *static_cast<const uint16*>(data); break;
+	case FT_INT32:  v << *static_cast<const int32*>(data); break;
+	case FT_UINT32: v << *static_cast<const uint32*>(data); break;
+	case FT_INT64:  v << *static_cast<const int64*>(data); break;
+	case FT_UINT64: v << *static_cast<const uint64*>(data); break;
+	case FT_FLOAT:  v << *static_cast<const float*>(data); break;
+	case FT_DOUBLE: v << *static_cast<const double*>(data); break;
+	case FT_PCHAR:  if(data) v << static_cast<const char*>(data); break;
+	case FT_VALUE:  v << *static_cast<const Value*>(data); break;
+	case FT_DATE:   v << *static_cast<const Date*>(data); break;
+	case FT_TIME:   v << *static_cast<const Time*>(data); break;
+	case FT_STRING: v << *static_cast<const String*>(data); break;
+	case FT_BLOB: {
+		const Blob& b = *static_cast<const Blob*>(data);
+		v = Upp::HexString(b.Bytes(), static_cast<int>(b.Length()));
 		break;
-
-	case FT_UINT8:
-		v << *(const uint8*)data;
-		break; // 2 char
-
-	case FT_INT16:
-		v << *(const int16*)data;
-		break;
-
-	case FT_UINT16:
-		v << *(const uint16*)data;
-		break;
-
-	case FT_INT32:
-		v << *(const int32*)data;
-		break;
-
-	case FT_UINT32:
-		v << *(const uint32*)data;
-		break;
-
-	case FT_INT64:
-		v << *(const int64*)data;
-		break;
-
-	case FT_UINT64:
-		v << *(const uint64*)data;
-		break;
-
-	case FT_FLOAT:
-		v << *(const float*)data;
-		break; // 10
-
-	case FT_DOUBLE:
-		v << *(const double*)data;
-		break;
-
-	case FT_PCHAR:
-		v << (const char*)data;
-		break;
-
-	case FT_VALUE:
-		v << *(const Value*)data;
-		break;
-
-	case FT_TIME:
-		v << *(const Time*)data;
-		break;
-
-	case FT_STRING:
-		v << *(const String*)data;
-		break;
-
-	default:
-		throw std::runtime_error("SetToInt16 from wrong data");
 	}
-
+	default:
+		throw std::runtime_error("SetToString from unsupported field type");
+	}
 	return dest;
 }
 
-// 20241101000000.000[-5:EDT]
-// 20241012065958
-//
-// milliseconds and timezone ignored
-//
-static Time	ReadOfxTimeValue(const char * ofxtime)
+static void* SetToDate(void* dest, int id, const void* data)
 {
-	auto readint=[](const char *& beg, int len, int& v)
-	{
-		auto r = std::from_chars(beg, beg + len, v);
-		beg += len;
-		return r.ec == std::errc{} && r.ptr == beg;
-	};
-	std::string_view s{ofxtime};
-	
-	if(auto v = s.find_first_not_of("\t \r\n"); v!=s.npos)
-		s.remove_prefix(v);
-	if(s.empty())
-		return Null;
-
-	if(auto v = s.find_first_of(". [\n"); v!=s.npos)
-		s.remove_suffix(s.size()-v);
-	if(s.length()!=14 || s.find_first_not_of("0123456789") != s.npos)
-		return Null;
-	
-	int y,m,d,h,min,sec;
-	const char * p= s.data();
-	if(!readint(p,4,y) || !readint(p,2,m) || !readint(p,2,d) ||
-	   !readint(p,2,h) || !readint(p,2,min) || !readint(p,2,sec))
-		return Null;
-	Time t(y,m,d,h,min,sec);
-	return t.IsValid() ? t : Time(Null);
-	
+	Date& d = *static_cast<Date*>(dest);
+	switch(id) {
+	case FT_DATE:  d = *static_cast<const Date*>(data); break;
+	case FT_TIME:  d = *static_cast<const Time*>(data); break;
+	case FT_VALUE: d = *static_cast<const Value*>(data); break;
+	case FT_PCHAR: {
+		const char* p = static_cast<const char*>(data);
+		if(!p || StrToDate(d, p) == nullptr)
+			throw Upp::Exc("Invalid Date String");
+		break;
+	}
+	case FT_STRING:
+		if(StrToDate(d, *static_cast<const String*>(data)) == nullptr)
+			throw Upp::Exc("Invalid Date String");
+		break;
+	default:
+		throw Upp::Exc("SetToDate from unsupported field type");
+	}
+	return dest;
 }
-
 
 static void* SetToTime(void* dest, int id, const void* data)
 {
-	Time& t = *(Time*)dest;
-
+	Time& t = *static_cast<Time*>(dest);
 	switch(id) {
-
-	case FT_PCHAR:
-		{
-			const char * p = (const char*)data;
-			if (StrToTime(t, p ) == nullptr )
-				t = ReadOfxTimeValue(p);
-		// throw std::runtime_error("Invalid Time String");
-		}
-		break;
-
-	case FT_VALUE:
-		t = *(const Value*)data;
-
-		break;
-
-	case FT_TIME:
-		t = *(const Time*)data;
-
-		break;
-
-	case FT_STRING:
-		if(StrToTime(t, (*(const String*)data)) == NULL)
+	case FT_PCHAR: {
+		const char* p = static_cast<const char*>(data);
+		if(!p || StrToTime(t, p) == nullptr)
 			throw Upp::Exc("Invalid Time String");
-
 		break;
-
-	default:
-		throw Upp::Exc("SetToTime from wrong data");
 	}
-
+	case FT_VALUE: t = *static_cast<const Value*>(data); break;
+	case FT_DATE:  t = ToTime(*static_cast<const Date*>(data)); break;
+	case FT_TIME:  t = *static_cast<const Time*>(data); break;
+	case FT_STRING:
+		if(StrToTime(t, *static_cast<const String*>(data)) == nullptr)
+			throw Upp::Exc("Invalid Time String");
+		break;
+	default:
+		throw Upp::Exc("SetToTime from unsupported field type");
+	}
 	return dest;
 }
 
-// work horse for data-copying of data types other than bit
-//
+static void* SetToBlob(void* dest, int id, const void* data)
+{
+	Blob& b = *static_cast<Blob*>(dest);
+	switch(id) {
+	case FT_BLOB: b = *static_cast<const Blob*>(data); break;
+	case FT_STRING: {
+		const String& s = *static_cast<const String*>(data);
+		b = Blob(s.Begin(), static_cast<size_t>(s.GetCount()));
+		break;
+	}
+	case FT_PCHAR: {
+		const char* p = static_cast<const char*>(data);
+		b = p ? Blob(p, std::strlen(p)) : Blob();
+		break;
+	}
+	default:
+		throw std::runtime_error("SetToBlob from unsupported field type");
+	}
+	return dest;
+}
+
+static void* SetToValue(void* dest, int id, const void* data)
+{
+	Value& v = *static_cast<Value*>(dest);
+	switch(id) {
+	case FT_BOOL:   v = *static_cast<const bool*>(data); break;
+	case FT_INT8:   v = static_cast<int>(*static_cast<const int8*>(data)); break;
+	case FT_UINT8:  v = static_cast<int>(*static_cast<const uint8*>(data)); break;
+	case FT_INT16:  v = static_cast<int>(*static_cast<const int16*>(data)); break;
+	case FT_UINT16: v = static_cast<int>(*static_cast<const uint16*>(data)); break;
+	case FT_INT32:  v = static_cast<int>(*static_cast<const int32*>(data)); break;
+	case FT_UINT32: v = static_cast<int64>(*static_cast<const uint32*>(data)); break;
+	case FT_INT64:  v = *static_cast<const int64*>(data); break;
+	case FT_UINT64: v = static_cast<int64>(*static_cast<const uint64*>(data)); break;
+	case FT_FLOAT:  v = static_cast<double>(*static_cast<const float*>(data)); break;
+	case FT_DOUBLE: v = *static_cast<const double*>(data); break;
+	case FT_STRING: v = *static_cast<const String*>(data); break;
+	case FT_PCHAR:  v = data ? String(static_cast<const char*>(data)) : String(); break;
+	case FT_DATE:   v = *static_cast<const Date*>(data); break;
+	case FT_TIME:   v = *static_cast<const Time*>(data); break;
+	case FT_VALUE:  v = *static_cast<const Value*>(data); break;
+	default:
+		throw std::runtime_error("SetToValue from unsupported field type");
+	}
+	return dest;
+}
+
 static void SetData0(void* dest, FieldTypeId did, const void* src, FieldTypeId inid)
 {
 	switch(did) {
-
-	case FT_BOOL:
-		SetToBool(dest, inid, src);
-		break;
-
-	case FT_INT8:
-		SetToInt1(dest, inid, src);
-		break; // 2 char
-
-	case FT_INT16:
-		SetToInt2(dest, inid, src);
-		break; // 3
-
-	case FT_INT32:
-		SetToInt32(dest, inid, src);
-		break; // 4
-
-	case FT_INT64:
-		SetToInt8(dest, inid, src);
-		break;
-
-	case FT_UINT8:
-		SetToInt1(dest, inid, src);
-		break; // unsigned char
-
-	case FT_UINT16:
-		SetToInt2(dest, inid, src);
-		break; // 7
-
-	case FT_UINT32:
-		SetToInt32(dest, inid, src);
-		break;
-
-	case FT_UINT64:
-		SetToInt8(dest, inid, src);
-		break;
-
-	case FT_FLOAT:
-		SetToFloat(dest, inid, src);
-		break; // 10
-
-	case FT_DOUBLE:
-		SetToDouble(dest, inid, src);
-		break;
-
-	case FT_STRING:
-		SetToString(dest, inid, src);
-		break;
-
-	case FT_TIME:
-		SetToTime(dest, inid, src);
-		break;
-
+	case FT_BOOL:   SetToBool(dest, inid, src); break;
+	case FT_INT8:   SetToNumeric<int8>(dest, inid, src, "SetToInt8"); break;
+	case FT_INT16:  SetToNumeric<int16>(dest, inid, src, "SetToInt16"); break;
+	case FT_INT32:  SetToNumeric<int32>(dest, inid, src, "SetToInt32"); break;
+	case FT_INT64:  SetToNumeric<int64>(dest, inid, src, "SetToInt64"); break;
+	case FT_UINT8:  SetToNumeric<uint8>(dest, inid, src, "SetToUInt8"); break;
+	case FT_UINT16: SetToNumeric<uint16>(dest, inid, src, "SetToUInt16"); break;
+	case FT_UINT32: SetToNumeric<uint32>(dest, inid, src, "SetToUInt32"); break;
+	case FT_UINT64: SetToNumeric<uint64>(dest, inid, src, "SetToUInt64"); break;
+	case FT_FLOAT:  SetToNumeric<float>(dest, inid, src, "SetToFloat"); break;
+	case FT_DOUBLE: SetToNumeric<double>(dest, inid, src, "SetToDouble"); break;
+	case FT_STRING: SetToString(dest, inid, src); break;
+	case FT_DATE:   SetToDate(dest, inid, src); break;
+	case FT_TIME:   SetToTime(dest, inid, src); break;
+	case FT_BLOB:   SetToBlob(dest, inid, src); break;
+	case FT_VALUE:  SetToValue(dest, inid, src); break;
 	default:
-		// error;
-		String s;
-		s << "Error in SetData0, Source Field: " << TypeName(inid)
-		  << ", Destination Field:" << TypeName(did);
-		LOG(s);
+		throw std::runtime_error(std::string("SetData0 unsupported destination field: ") +
+		                         TypeName(did));
 	}
 }
 
@@ -860,56 +385,39 @@ void* FieldDef::FieldValue::DoGet(void* dest, FieldTypeId did) const
 {
 	FieldTypeId id = fldDef->tid;
 	const void* data = DoGet();
-	bool dummy;
+	bool dummy = false;
 	String empty;
-	// when id is FT_BIT, special treatment required
 
 	if(id == FT_BIT) {
-		dummy = data != NULL;
+		dummy = data != nullptr;
 		data = &dummy;
-		id = FT_BOOL; // basically from now on bit is exactly same as bool, and id of FT_BIT
-					  // will not be encounter by subsequent branches.
+		id = FT_BOOL;
 	}
-
 	else if(id == FT_STRING && IsNull()) {
 		data = &empty;
 	}
 
 	SetData0(dest, did, data, id);
-
 	return dest;
 }
 
-void FieldDef::FieldValue::PODSet(const void* data)
-{
-	FieldTypeId id = fldDef->tid;
-	memcpy(location(), data, lz::TypeSize(id));
-	MarkAsSet();
-}
-
-// we can make use of SetData0 except when current field type id is FT_BIT
-//
 void FieldDef::FieldValue::DoSet(const void* data, FieldTypeId inTid)
 {
-	bool dummy, isbit = false;
-
+	bool dummy = false;
+	bool isbit = false;
 	FieldTypeId tid = fldDef->tid;
-	void* dest;
+	void* dest = nullptr;
 
 	if(tid == FT_BIT) {
 		isbit = true;
 		tid = FT_BOOL;
 		dest = &dummy;
 	}
-
 	else {
 		dest = const_cast<void*>(DoGet());
-
 	}
 
 	SetData0(dest, tid, data, inTid);
-
-	// special treatment for field of type FT_BIT
 
 	if(isbit)
 		lz::SetBit(const_cast<void*>(base), fldDef->start, dummy);
@@ -919,20 +427,8 @@ void FieldDef::FieldValue::DoSet(const void* data, FieldTypeId inTid)
 
 String& operator<<(String& lhs, const FieldDef::FieldValue& rhs)
 {
-	return lhs << rhs.Get(String().Cat());
-}
-
-void FieldDef::FieldValue::dumpflags()
-{
-#ifdef _DEBUG
-//		String s;
-//		s<<"BASE: "<<(void*)rset->GetRowBase(row)<<" CIndex: "<<col<<"SET FLAG: ";
-//		for(uint16 i=0; i<rset->GetRecordDef().GetFieldCount(); ++i)
-//		{
-//			s<< (((*(int*)rset->GetRowBase(row)) & (1<<i))?'1':'0');
-//		}
-//		LOG(s);
-#endif
+	String s;
+	return lhs << rhs.Get(s);
 }
 
 RecordSet& RecordSet::Reserve(size_t count)
@@ -964,8 +460,10 @@ RecordSet& RecordSet::AppendRecord()
 		const FieldDef& f = recordDef.GetFieldDef(i);
 		switch(f.tid) {
 		case FT_STRING: new(base + f.start) String(); break;
-		case FT_BLOB: new(base + f.start) Blob(); break;
-		case FT_VALUE: new(base + f.start) Value(); break;
+		case FT_DATE:   new(base + f.start) Date(Null); break;
+		case FT_TIME:   new(base + f.start) Time(Null); break;
+		case FT_BLOB:   new(base + f.start) Blob(); break;
+		case FT_VALUE:  new(base + f.start) Value(); break;
 		default: break;
 		}
 	}
@@ -983,8 +481,8 @@ void RecordSet::DestroyRows(int first, int end)
 			char* field = data + size_t(j) * RecordSize() + f.start;
 			switch(f.tid) {
 			case FT_STRING: reinterpret_cast<String*>(field)->~String(); break;
-			case FT_BLOB: reinterpret_cast<Blob*>(field)->~Blob(); break;
-			case FT_VALUE: reinterpret_cast<Value*>(field)->~Value(); break;
+			case FT_BLOB:   reinterpret_cast<Blob*>(field)->~Blob(); break;
+			case FT_VALUE:  reinterpret_cast<Value*>(field)->~Value(); break;
 			default: break;
 			}
 		}
@@ -1023,12 +521,11 @@ RecordSet& RecordSet::Erase(const Vector<int>& rows)
 	if(sorted.IsEmpty())
 		return *this;
 
-	// Compact runs of surviving records. U++ strings and values are relocatable.
 	const size_t size = RecordSize();
 	int dest = sorted[0], src = dest;
 	for(int i : sorted) {
 		if(i < src)
-			continue; // duplicate
+			continue;
 		if(dest != src && i > src)
 			memmove(data + size_t(dest) * size, GetRowBase(src), (i - src) * size);
 		dest += i - src;
@@ -1068,66 +565,47 @@ RecordSet::~RecordSet()
 
 RecordSet& RecordSet::SetRecordDef(const RecordDef& rdf)
 {
-	if(this->RecordCount() != 0) {
-		LOG("RecordSet::SetRecordDef()-Modifying the RecordDef for a populated RecordSet "
-		    "ignored!");
+	if(RecordCount() != 0) {
+		LOG("RecordSet::SetRecordDef()-Modifying the RecordDef for a populated RecordSet ignored!");
 	}
-
 	else {
 		ResetEmptyStorage();
 		recordDef = rdf;
 	}
-
 	return *this;
 }
 
 RecordSet& RecordSet::SetRecordDef(RecordDef&& rdf)
 {
-	if(this->RecordCount() != 0) {
-		LOG("RecordSet::SetRecordDef()-Modifying the RecordDef for a populated RecordSet "
-		    "ignored!");
+	if(RecordCount() != 0) {
+		LOG("RecordSet::SetRecordDef()-Modifying the RecordDef for a populated RecordSet ignored!");
 	}
-
 	else {
-		// LOG("RecordSet::SetRecordDef(RecordDef&&)");
 		ResetEmptyStorage();
 		recordDef = std::move(rdf);
 	}
-
 	return *this;
 }
 
 RecordSet& RecordSet::AppendRecordDef(const RecordDef& rdf)
 {
-	if(this->RecordCount() != 0) {
-		LOG("RecordSet::AppendRecordDef()-Modifying the RecordDef for a populated RecordSet "
-		    "ignored!");
+	if(RecordCount() != 0) {
+		LOG("RecordSet::AppendRecordDef()-Modifying the RecordDef for a populated RecordSet ignored!");
 	}
-
 	else {
 		ResetEmptyStorage();
 		recordDef.AppendRecordDef(rdf);
 	}
-
 	return *this;
 }
 
 void RecordSet::DoSwapRecord(RecordSet::Iterator i, RecordSet::Iterator j)
 {
-	ASSERT(i.row.rdef == j.row.rdef && i.row.rdef != NULL);
-	char* p = (char*)i.row.base;
-	char* q = (char*)j.row.base;
-
-	for(; p < (char*)i.row.base + i.row.rdef->GetRecordSize(); ++p, ++q)
+	ASSERT(i.row.rdef == j.row.rdef && i.row.rdef != nullptr);
+	char* p = static_cast<char*>(i.row.base);
+	char* q = static_cast<char*>(j.row.base);
+	for(; p < static_cast<char*>(i.row.base) + i.row.rdef->GetRecordSize(); ++p, ++q)
 		Swap(*p, *q);
 }
 
-// void RecordSet::Sort(Vector<int> fields)
-//{
-//	//Upp::Sort
-// }
-//
-
 END_NAMESPACE
-
-

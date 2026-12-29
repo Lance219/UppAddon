@@ -1,4 +1,5 @@
 #include "../CtrlLibExt.h"
+
 namespace lz {
 
 Value EditKeyValue::Format(const Value& q) const
@@ -6,11 +7,11 @@ Value EditKeyValue::Format(const Value& q) const
 	ASSERT(convert == this);
 	return IsMatched() ? Value(text) : chained ? chained->Format(q) : Convert::Format(q);
 }
-// if matched, return key, else do more
-Value EditKeyValue::Scan(const Value& text) const
+
+Value EditKeyValue::Scan(const Value& txt) const
 {
 	ASSERT(convert == this);
-	return IsMatched() ? key : !HasFocus() && chained ? chained->Scan(text) : Null;
+	return IsMatched() ? key : !HasFocus() && chained ? chained->Scan(txt) : Null;
 }
 
 void EditKeyValue::Updated()
@@ -23,7 +24,7 @@ void EditKeyValue::Updated()
 void EditKeyValue::SetData(const Value& data)
 {
 	SetMatched(false);
-	this->SetKeyValue(data, (WString)Format(data));
+	SetKeyValue(data, WString(Format(data)));
 }
 
 Value EditKeyValue::GetData() const
@@ -35,7 +36,7 @@ void EditKeyValue::SetKeyValue(const Value& _key, const Value& value)
 {
 	Update();
 	key = _key;
-	text = value;
+	EditField::SetText(WString(value));
 	SetMatched(true);
 	SetModify();
 	if(HasFocus())
@@ -43,4 +44,4 @@ void EditKeyValue::SetKeyValue(const Value& _key, const Value& value)
 	Refresh();
 }
 
-} // namespace lz}//eons lz
+} // namespace lz

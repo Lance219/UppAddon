@@ -1,10 +1,8 @@
-description "Test package for package CtrlCoreExt\377";
+description "Unit tests for CtrlCoreExt (Barcode and CtrlCore helpers)\377";
 
 uses
 	CtrlCoreExt,
-	plugin/gtest,
-	CoreExt,
-	CtrlLib;
+	plugin/gtest;
 
 file
 	Test1.cpp,
@@ -13,4 +11,3 @@ file
 
 mainconfig
 	"" = "";
-

@@ -1,8 +1,6 @@
 description "Open Financial Exchange API\377";
 
 uses
-	plugin/gtest,
-	plugin/gtest,
 	DataSet;
 
 file
@@ -12,4 +10,3 @@ file
 	src/tags.inc,
 	README.md,
 	LICENSE.md;
-

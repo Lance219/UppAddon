@@ -1,56 +1,39 @@
-#ifndef _PopEasy_EditKeyValue_h_
-#define _PopEasy_EditKeyValue_h_
-
-#include <CtrlLibExt/CtrlLibExt.h>
+#pragma once
 
 BEGIN_NAMESPACE_LZ
-//
-//using Upp::EditField, Upp::Convert, Upp::Value, Upp::Point;
-//using Upp::dword, Upp::WString;
 
-class EditKeyValue : public EditField, public Upp::Convert
-{
+class EditKeyValue : public EditField, public Upp::Convert {
 public:
+	EditKeyValue()
+	{
+		EditField::SetConvert(*this);
+	}
 
-	EditKeyValue() : chained(nullptr){ SetMatched(false); EditField::SetConvert(*this); }
+	Value Format(const Value& key) const override;
+	Value Scan(const Value& text) const override;
+	void  SetData(const Value& value) override;
+	Value GetData() const override;
+	void  Updated() override;
+	void  LeftDouble(Point, dword) override { WhenLeftDouble(); }
 
-	Value  Format(const Value& key) const override;
-	Value  Scan(const Value& text) const override;
-	void SetData(const Value& value)override;
-	Value GetData()const override;
-	void Updated()override;
-	void LeftDouble(Point, dword)override{ WhenLeftDouble(); }
+	void SetKeyValue(const Value& key, const Value& value);
 
-	void SetKeyValue(const Value&key, const Value& value);
-
-	EditKeyValue& SetConvert(const Convert& conv){ chained=&conv; return *this; }
+	EditKeyValue& SetConvert(const Convert& conv)
+	{
+		chained = &conv;
+		return *this;
+	}
 
 private:
-	Value key;
-	const Convert* chained;
+	Value          key;
+	const Convert* chained = nullptr;
+	bool           matched = false;
 
-#ifndef CPU_64
-	bool  matched;
-#endif
-	
-	bool IsMatched()const{
-#ifdef CPU_64
-		return GetMatched(this);
-#else
-		return matched;
-#endif
-	}
-	void SetMatched(bool v){
-#ifdef CPU_64
-		lz::SetMatched(this, v );
-#else
-		matched = v;
-#endif
-	}
+	bool IsMatched() const { return matched; }
+	void SetMatched(bool v) { matched = v; }
 
 public:
 	Upp::Event<> WhenLeftDouble;
 };
 
 END_NAMESPACE
-#endif

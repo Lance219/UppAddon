@@ -30,3 +30,11 @@ the branch or moves to its parent. Up, Down, Page Up and Page Down skip hidden r
 Use `Open(row)`, `Close(row)`, `Toggle(row)`, `HasChildren(row)`, `IsOpen(row)` and
 `GetParentRow(row)` with the original row indexes. `TreeColumn(-1)` restores the flat view.
 The `GridEzTest` package uses UppHub's `plugin/gtest` and requires a GUI display.
+
+## ReportEz
+
+`ReportEz` is a standalone 600-DPI banded reporting library (`DataSet`, `CtrlLib`, `PdfDraw`)
+mirroring U++'s `Report` package. It provides vector band pagination, PDF export, a `DataSet`
+adapter (`ReportDataSource`), an expression engine (`ReportFormula`), JSON-serializable banded
+templates (`ReportTemplate` / `ReportEngine`), and a print-preview widget (`ReportPreviewCtrl`).
+Headless unit tests live in `ReportEzTest` (`plugin/gtest`).

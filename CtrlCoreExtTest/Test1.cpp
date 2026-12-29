@@ -1,138 +1,105 @@
 #include "Test1.h"
-#include <CtrlCoreExt/CtrlCoreExt.h>
-#include <CoreExt/CoreExt.h>
-#include <CtrlLib/CtrlLib.h>
-#include <Core/Core.h>
 
 using namespace Upp;
+using namespace lz;
 
-TEST ( CtrlHackTest, SizeLayoutFine )
-{
-	/* Note, the definition of class Ctrl in Upp are
-	*  not expected to change frequently.
-	*
-	* However, if it indeed changes, this hack will fail
-	* without being modified accordingly.
-	*
-	* The failure of this test will indicate Ctrl definition
-	* change; but a success may not be able to rely on.
-	*
-	* Ideally Upp::Ctrl can expose used/padding space to derived classes
-	*
-	*/
-
-	using lz::CtrlHack;
-	using Upp::Ctrl;
-	Ctrl c;
-	CtrlHack& h = reinterpret_cast<CtrlHack&> ( c );
-	h.uparent = reinterpret_cast<CtrlHack*> ( &c );
-	EXPECT_EQ ( sizeof ( lz::CtrlHack ), sizeof ( Upp::Ctrl ) );
-	EXPECT_EQ ( c.GetParent(), &c );
-	h.children = reinterpret_cast<CtrlHack*> ( &c );
-	EXPECT_EQ ( c.GetFirstChild(), &c );
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-	EXPECT_EQ ( offsetof ( CtrlHack, WhenAction ), offsetof ( Ctrl, WhenAction ) );
-#pragma GCC diagnostic pop
-	h.uparent = nullptr;
-	h.children = nullptr;
-
+namespace lz::pdf417 {
+int LeftCW(int row, int rowcnt, int colcnt, int eclevel);
+int RightCW(int row, int rowcnt, int colcnt, int eclevel);
 }
 
+struct TestPDF417 : PDF417 {
+	using PDF417::ActualEC;
+	using PDF417::ActualDataRectangleSize;
+	using PDF417::MaximumCodeWordCount;
+	using PDF417::codewords;
+};
 
-TEST ( CtrlHackTest, OwnedFlag )
+struct TestCode128 : Code128 {
+	explicit TestCode128(const char* s) : Code128(s) {}
+	using Code128::GetData;
+};
+
+TEST(CtrlCoreExt, BarcodeCode128OptimalEncodingAndLatin)
 {
-	Ctrl c;
-	lz::MarkAsOwned ( c );
-	EXPECT_TRUE ( lz::IsOwned ( c ) );
-	lz::MarkAsOwned ( c, false );
-	EXPECT_FALSE ( lz::IsOwned ( c ) );
+	// Pure digits should pick Code C (START_C = 105), shorter than Code A/B!
+	TestCode128 digits("1234567890");
+	ASSERT_FALSE(digits.GetData().IsEmpty());
+	EXPECT_EQ(digits.GetData()[0], 105); // START_C
+	EXPECT_EQ(digits.GetData().GetCount(), 8); // START_C + 5 digit pairs + check + STOP
+
+	// Extended ASCII byte 0xFF must not trip ASSERT or overflow!
+	const char ext[] = {'A', '\xFF', 'B', '\0'};
+	TestCode128 latin(ext);
+	EXPECT_FALSE(latin.GetData().IsEmpty());
 }
 
-TEST ( CtrlHackTest, IndependentControlFlags )
+TEST(CtrlCoreExt, BarcodeEANValidationAndTypes)
 {
-#ifdef CPU_64
-	Ctrl c;
-	lz::MarkAsOwned(c, true);
-	lz::SetMatched(c, true);
-	lz::SetPaintAsFocused(c, false);
-	EXPECT_TRUE(lz::GetMatched(c));
-	EXPECT_TRUE(lz::IsOwned(c));
-	EXPECT_FALSE(lz::IsPaintAsFocused(c));
-	lz::SetMatched(c, false);
-	lz::SetPaintAsFocused(c, true);
-	EXPECT_FALSE(lz::GetMatched(c));
-	EXPECT_TRUE(lz::IsOwned(c));
-	EXPECT_TRUE(lz::IsPaintAsFocused(c));
-	lz::MarkAsOwned(c, false);
-	lz::SetPaintAsFocused(c, false);
-#endif
+	EAN ean;
+	EXPECT_EQ(ean.Type(), EAN::EAN13);
+	ean.SetText("400638133393");
+	EXPECT_FALSE(ean.IsEmpty());
+
+	// UPCA rejects 12-digit input (max 11 payload digits + 1 check digit).
+	EAN upca;
+	upca.Type(EAN::UPCA);
+	upca.SetText("123456789012");
+	EXPECT_TRUE(upca.IsEmpty());
+	upca.SetText("03600029145");
+	EXPECT_FALSE(upca.IsEmpty());
+	EXPECT_EQ(upca.Type(), EAN::UPCA);
+
+	// Length parameter must be respected on non-null-terminated slice.
+	EAN slice;
+	slice.SetText("400638133393EXTRA", 12);
+	EXPECT_FALSE(slice.IsEmpty());
 }
 
-// Ctrl Relocate needs rework and redesign
-//TEST ( CtrlHackTest, RolcationCtrlWithParentNoSibling )
-//{
-//	using lz::CtrlHack;
-//	using lz::AsInt;
-//	using lz::AsPtrOf;
-//	Ctrl p;
-//	Ctrl c1, c2;
-//	char buff[sizeof ( Ctrl ) ];
-//
-//	p.Add ( c1 );
-//	RawCopy ( buff, &c1 );
-//	CtrlHack& h = *reinterpret_cast<CtrlHack*> ( &*buff );
-//	h.DoPostRelocationAdjustment(AsPtrOf<const CtrlHack>(&c1));
-//	EXPECT_EQ ( AsInt ( p.GetFirstChild() ), AsInt ( &*buff ) );
-//	EXPECT_EQ ( h.prev_sibling, h.next_sibling );
-//	EXPECT_EQ ( AsInt ( h.prev_sibling ), AsInt ( &*buff ) );
-//}
-//
-//TEST ( CtrlHackTest, RolcationCtrlWithParentAndSiblings )
-//{
-//	using lz::CtrlHack;
-//	using lz::AsInt;
-//	Ctrl p;
-//	Ctrl c1, c2;
-//	char buff[sizeof ( Ctrl ) ];
-//
-//	p.Add ( c1 );
-//	p.Add ( c2 );
-//	RawCopy ( buff, &c1 );
-//	CtrlHack& h = *reinterpret_cast<CtrlHack*> ( buff );
-//	h.DoPostRelocationAdjustment(AsPtrOf<const CtrlHack>(&c1));
-//	EXPECT_EQ ( AsInt ( p.GetFirstChild() ), AsInt ( &*buff ) );
-//	EXPECT_EQ ( AsInt ( h.prev_sibling ), AsInt ( &c2 ) );
-//	EXPECT_EQ ( AsInt ( h.next_sibling ), AsInt ( &c2 ) );
-//	EXPECT_EQ ( AsInt ( h.prev_sibling->next_sibling ), AsInt ( &*buff ) );
-//	EXPECT_EQ ( AsInt ( h.next_sibling->prev_sibling ), AsInt ( &*buff ) );
-//}
-//
-//TEST ( CtrlHackTest, RolcationWithChildren )
-//{
-//	using lz::CtrlHack;
-//	using lz::AsInt;
-//	Ctrl p;
-//	Ctrl c1, c2, c3;
-//	char buff[sizeof ( Ctrl ) ];
-//
-//	p.Add ( c1 );
-//	p.Add ( c2 );
-//	p.Add ( c3 );
-//
-//	RawCopy ( buff, &p );
-//	CtrlHack& h = *reinterpret_cast<CtrlHack*> ( &*buff );
-//
-//	h.DoPostRelocationAdjustment(&p);
-//	EXPECT_EQ ( AsInt ( h.children->GetParent() ), AsInt ( &*buff ) );
-//	EXPECT_EQ ( AsInt ( h.children->next_sibling->GetParent() ), AsInt ( &*buff ) );
-//	EXPECT_EQ ( AsInt ( h.children->next_sibling->next_sibling->GetParent() ),
-//				AsInt ( &*buff ) );
-//	// make p consistent again so that it can be properly destructed
-//	reinterpret_cast<CtrlHack*> ( &p )->DoPostRelocationAdjustment(&h);
-//}
-//
-//TEST ( CtrlRelocatable, Ditto )
-//{
-//	EXPECT_TRUE ( lz::relocatable<lz::CtrlHack> );
-//}
+TEST(CtrlCoreExt, BarcodeITFCheckSumAndInitializedBitfield)
+{
+	ITF itf("123456");
+	// Default truncated bitfield must be initialized to false (wide width = 2).
+	EXPECT_EQ(itf.WideBarWidth(), 2);
+	itf.AddCheckSum();
+	// Rendering after AddCheckSum must not read out-of-bounds stroke_map!
+	EXPECT_FALSE(itf.IsEmpty());
+	EXPECT_GT(itf.GetSize().cx, 10);
+}
+
+TEST(CtrlCoreExt, BarcodePDF417RowIndicatorsAndPunctuation)
+{
+	TestPDF417 code;
+	code.FixedAspectRatio(3, 1);
+	EXPECT_EQ(code.MaximumCodeWordCount(), 927);
+	code.FixedRowColCount(3, 2).ErrorCorrectionLevel(8);
+	code.codewords.SetCount(3);
+	EXPECT_EQ(code.ActualEC(), 0);
+	EXPECT_EQ(code.ActualDataRectangleSize(), Size(2, 3));
+	code.codewords.SetCount(4);
+	EXPECT_EQ(code.ActualEC(), -1);
+	EXPECT_TRUE(IsNull(code.ActualDataRectangleSize()));
+
+	// Verify >3 row indicator cycling (row % 3).
+	EXPECT_EQ(pdf417::LeftCW(0, 6, 4, 2), 0 * 30 + (5 / 3));
+	EXPECT_EQ(pdf417::LeftCW(3, 6, 4, 2), 1 * 30 + (5 / 3));
+	EXPECT_EQ(pdf417::LeftCW(4, 6, 4, 2), 1 * 30 + (2 * 3 + 5 % 3));
+	EXPECT_EQ(pdf417::LeftCW(5, 6, 4, 2), 1 * 30 + 3);
+	EXPECT_EQ(pdf417::RightCW(3, 6, 4, 2), 1 * 30 + 3);
+	EXPECT_EQ(pdf417::RightCW(4, 6, 4, 2), 1 * 30 + (5 / 3));
+	EXPECT_EQ(pdf417::RightCW(5, 6, 4, 2), 1 * 30 + (2 * 3 + 5 % 3));
+
+	// Punctuation including backtick, apostrophe, and exclamation must encode cleanly.
+	PDF417 punc("Hello! `test' ;<>@[]_~?$");
+	EXPECT_FALSE(punc.IsEmpty());
+
+	// Null / empty text clears cleanly.
+	punc.SetText("");
+	EXPECT_TRUE(punc.IsEmpty());
+	punc.SetText(nullptr);
+	EXPECT_TRUE(punc.IsEmpty());
+
+	// Invalid shaping throws Upp::Exc instead of raw const char*.
+	EXPECT_THROW(punc.FixedColumnCount(0), Upp::Exc);
+	EXPECT_THROW(punc.FixedRowCount(2), Upp::Exc);
+}

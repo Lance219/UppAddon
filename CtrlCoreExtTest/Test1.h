@@ -1,10 +1,7 @@
-#ifndef _CtrlCoreExtTest_Test1_h_
-#define _CtrlCoreExtTest_Test1_h_
+#pragma once
 
-#include <plugin/gtest/gtest.h>
+#include <Core/Core.h>
 #include <CtrlCoreExt/CtrlCoreExt.h>
-
-
-
-
-#endif
+#include <CtrlCoreExt/Barcode/Barcode.h>
+#include <CtrlCoreExt/Barcode/QtfBarcode.h>
+#include <plugin/gtest/gtest.h>

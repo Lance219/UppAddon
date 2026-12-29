@@ -1,578 +1,379 @@
-#ifndef _PopEz_PopEz_h_
-#define _PopEz_PopEz_h_
+#pragma once
 
-#include <CtrlLibExt/CtrlLibExt.h>
-//#include <GridEz/GridEz.h>
 #include "bits/EditKeyValue.h"
 
 BEGIN_NAMESPACE_LZ
 
 struct PopMainEx;
 
-struct PopSlave
-{
+struct PopSlave {
 	PopSlave() = default;
+	virtual ~PopSlave();
 
-	enum class HintReason : IntOfSize<sizeof(bool)>
-	{
+	enum class HintReason : IntOfSize<sizeof(bool)> {
 		Show,
 		Changed
 	};
 
-	struct PopupHint
-	{
-		String text;
-		int     sel_start; // if sel_start==sel_end, it's the caret position.
-		int     sel_end;
+	struct PopupHint {
+		String     text;
+		int        sel_start = 0;
+		int        sel_end = 0;
+		HintReason reason = HintReason::Show;
+		bool       no_autocompletion = false;
 
-		HintReason reason;
-		bool    no_autocompletion; // if last_key==K_BACKSPACE, no auto completion should be performed
-
-		bool operator == ( const PopupHint& h ) const
+		bool operator==(const PopupHint& h) const
 		{
 			return text == h.text && sel_start == h.sel_start && sel_end == h.sel_end;
 		}
-
-		bool operator != ( const PopupHint& h ) const
-		{
-			return ! ( *this == h );
-		}
+		bool operator!=(const PopupHint& h) const { return !(*this == h); }
 
 		String ToString() const
 		{
-			return String().Cat() << "Text:" << text << ", sel_start:" << sel_start << ", sel_end: " << sel_end;
+			return String().Cat() << "Text:" << text << ", sel_start:" << sel_start
+			                      << ", sel_end: " << sel_end;
 		}
-
-		// mouse location omitted for now
 	};
 
+	virtual bool  DoKey(dword key, int repcount);
+	virtual int   PrepareData(const PopupHint& hint, String* suffix) = 0;
+	virtual Size  GetPreferredSize() const;
+	virtual bool  Select() { return true; }
+	virtual Ctrl* GetCtrl() = 0;
+	virtual void  SetPopupFocused(bool) {}
 
+	const Ctrl* GetCtrl() const { return const_cast<PopSlave&>(*this).GetCtrl(); }
 
-	virtual bool DoKey ( dword key, int repcount );
-
-	virtual int PrepareData ( const PopupHint& hint, String* suffix ) = 0;
-	virtual Size GetPreferredSize() const;
-	virtual bool Select()
-	{
-		return true;
-	}
-
-
-	Ctrl* GetCtrl()
-	{
-
-		struct _P: PopSlave, Ctrl
-		{
-		};
-
-		return reinterpret_cast<_P*> ( this );
-	}
-
-	const   Ctrl* GetCtrl() const
-	{
-		return const_cast<const Ctrl*> (
-				   const_cast<PopSlave&> ( *this ).GetCtrl()
-			   );
-	}
-
-	void SetMainEx ( PopMainEx* _main )
-	{
-		main = _main;
-	}
+	void SetMainEx(PopMainEx* _main) { main = _main; }
 
 	void ClearMainEx()
 	{
-		SetMainEx ( nullptr );
+		SetMainEx(nullptr);
 		Unpop();
 	}
 
-	PopMainEx* GetMainEx()
-	{
-		return main;
-	}
+	PopMainEx*       GetMainEx() { return main; }
+	const PopMainEx* GetMainEx() const { return main; }
 
-	const PopMainEx* GetMainEx() const
-	{
-		return main;
-	}
-
-	Ctrl* GetMainCtrl();
-	const Ctrl* GetMainCtrl() const
-	{
-		return const_cast<const Ctrl*> (
-				   const_cast<PopSlave&> ( *this ).GetMainCtrl()
-			   );
-	}
+	Ctrl*       GetMainCtrl();
+	const Ctrl* GetMainCtrl() const { return const_cast<PopSlave&>(*this).GetMainCtrl(); }
 
 	bool IsOpen() const
 	{
-		return GetCtrl()->IsOpen();
+		const Ctrl* c = GetCtrl();
+		return c && c->IsOpen();
 	}
 
-	void NegotiateSizePosition ( Rect& rect );
-
-	void PopUp ( Rect& r );
+	void NegotiateSizePosition(Rect& rect);
+	void PopUp(Rect& r);
 	void PopUp();
-
 	void Unpop()
 	{
-		GetCtrl()->Close();
+		if(Ctrl* c = GetCtrl())
+			c->Close();
 	}
 
 	inline bool GetAutoPopUp() const;
 	inline bool GetAutoComplete() const;
 	inline bool GetAutoSelect() const;
 
-	void AddHint ( const PopupHint& hint, PopMainEx * main );
+	void AddHint(const PopupHint& hint, PopMainEx* main);
 	void ProcessHint();
 
-	bool IsCurHintObselete() const
-	{
-		return hint_count > 1;
-	}
+	bool IsCurHintObsolete() const { return hint_count > 1; }
+	bool IsCurHintObselete() const { return IsCurHintObsolete(); } // legacy spelling alias
 
-	private:
+private:
 	PopMainEx* main = nullptr;
 
 protected:
 	PopupHint hints[2];
-	union
-	{
-
-		struct
-		{
-			int16  cur_hint_index;
-			volatile int16  hint_count;
-		};
-
-		int32 _dummy = 0;
-	};
-
+	int16     cur_hint_index = 0;
+	int16     hint_count = 0;
 };
 
-class ListPopBase: public PopSlave, public lz::GridEz
-{
+class ListPopBase : public PopSlave, public lz::GridEz {
 public:
 	ListPopBase();
 
-	int PrepareData ( const PopupHint& hint, String* suffix ) override;
+	Ctrl* GetCtrl() override { return this; }
+	void  SetPopupFocused(bool b) override { PaintAsFocused(b); }
+
+	int  PrepareData(const PopupHint& hint, String* suffix) override;
 	bool Select() override;
-	void LeftDouble ( Point p, dword keyflags ) override;
-	// define the storage interface
-	//
-	virtual int GetRowCount() const = 0;
-	virtual int GetColumnCount() const = 0;
-	virtual Value GetCellAt ( int row, int col ) const = 0;
+	void LeftDouble(Point p, dword keyflags) override;
+
+	virtual int   GetRowCount() const = 0;
+	virtual int   GetColumnCount() const = 0;
+	virtual Value GetCellAt(int row, int col) const = 0;
 
 protected:
 	int batch_size;
 };
 
+class ListPopUp : public ListPopBase {
+public:
+	void Add(const Vector<Value>& v) { data.Add(Vector<Value>(v, 1)); }
 
-class ListPopUp: public ListPopBase
-{
-
-	public:
-		void Add ( const Vector<Value>& v )
-		{
-			data.Add ( Vector<Value> ( v, 1 ) );
-		}
-		
-
-
-
-		template <typename... Args>
-		void Add (Args&&... params)
-		{
-			auto& vv = data.Add();
-			if constexpr(sizeof...(params)!=0){
-				vv.Reserve(sizeof...(params));
-				(vv.Add(std::forward<Args>(params)),...);
-			}
-		}
-
-	protected:
-		virtual int GetRowCount() const
-		{
-			return data.GetCount();
-		}
-
-		virtual int GetColumnCount() const
-		{
-			return data.GetCount() == 0 ? 0 : data[0].GetCount();
-		}
-
-		virtual Value GetCellAt ( int row, int col ) const
-		{
-			if ( row >= data.GetCount() || col >= data[row].GetCount() )
-				return Null;
-
-			return data[row][col];
-		}
-
-		Vector<Vector<Value> > data; // provides naive local storage
-};
-
-class TreePopup: public PopSlave, public Upp::TreeCtrl
-{
-
-	public:
-		TreePopup() {}
-};
-
-class TreeListPopUp: public PopSlave, public Upp::Splitter
-{
-
-	public:
-		enum ViewStyle{VS_TreeOnly, VS_ListOnly, VS_TreeList};
-
-		TreeListPopUp();
-
-		TreeListPopUp& SetViewStyle ( ViewStyle style );
-		TreeListPopUp& SetKeyColumn ( int col );
-		int	GetKeyColumn() const;
-
-		bool DoKey ( dword key, int repcount ) override;
-		bool Select() override;
-		Size GetPreferredSize() const override;
-		virtual void RefreshTree() {} // newly added
-
-		virtual void RefreshList() {} // newly added
-
-		typedef PopSlave _Parent;
-
-	protected:
-		GridEz		list;
-		TreeCtrl   tree;
-		Ctrl*      fake_focus_ctrl;
-		String     hint_text;
-		ViewStyle  view_style;
-		int		   key_col;
-
-
-		void FakeShiftFocus();
-
-		void TreeWhenLeft();
-		void ListLeftDouble();
-		void ListWhenLeft();
-};
-
-struct PopMainEx
-{
-	PopMainEx (uint16 _delta) : man ( nullptr ), dummy ( 0 ), delta ( _delta )
+	template <typename... Args>
+	void Add(Args&&... params)
 	{
+		auto& vv = data.Add();
+		if constexpr(sizeof...(params) != 0) {
+			vv.Reserve(static_cast<int>(sizeof...(params)));
+			(vv.Add(std::forward<Args>(params)), ...);
+		}
 	}
 
-	virtual void GetSizePosition ( Rect& rt )
+protected:
+	int GetRowCount() const override { return data.GetCount(); }
+	int GetColumnCount() const override { return data.GetCount() == 0 ? 0 : data[0].GetCount(); }
+	Value GetCellAt(int row, int col) const override
 	{
-		rt = Null;
+		if(row < 0 || row >= data.GetCount() || col < 0 || col >= data[row].GetCount())
+			return Null;
+		return data[row][col];
 	}
 
-	virtual void GetPopupHint ( PopSlave::PopupHint& hint );
-	virtual void AcceptData ( const Value& key, const Value& )
+	Vector<Vector<Value>> data;
+};
+
+class TreeListPopUp : public PopSlave, public Upp::Splitter {
+public:
+	enum ViewStyle { VS_TreeOnly, VS_ListOnly, VS_TreeList };
+
+	TreeListPopUp();
+
+	Ctrl* GetCtrl() override { return this; }
+	void  SetPopupFocused(bool b) override { list.PaintAsFocused(b); }
+
+	TreeListPopUp& SetViewStyle(ViewStyle style);
+	TreeListPopUp& SetKeyColumn(int col);
+	int            GetKeyColumn() const;
+
+	bool DoKey(dword key, int repcount) override;
+	bool Select() override;
+	Size GetPreferredSize() const override;
+	virtual void RefreshTree() {}
+
+	using Parent = PopSlave;
+
+protected:
+	GridEz    list;
+	TreeCtrl  tree;
+	Ctrl*     fake_focus_ctrl = nullptr;
+	String    hint_text;
+	ViewStyle view_style = VS_TreeList;
+	int       key_col = 0;
+
+	void FakeShiftFocus();
+	void TreeWhenLeft();
+	void ListLeftDouble();
+	void ListWhenLeft();
+};
+
+struct PopMainEx {
+	PopMainEx() = default;
+	virtual ~PopMainEx();
+
+	virtual Ctrl& GetMain() = 0;
+	const Ctrl&   GetMain() const { return const_cast<PopMainEx&>(*this).GetMain(); }
+
+	virtual void GetSizePosition(Rect& rt) { rt = Null; }
+	virtual void GetPopupHint(PopSlave::PopupHint& hint);
+	virtual void AcceptData(const Value& key, const Value&)
 	{
 		ClearAutoSelectedTyped();
-		GetMain().SetData ( key );
+		GetMain().SetData(key);
 		WhenSelect();
 	}
 
-	void SetAutoSelectedTyped ( const String& typed )
-	{
-		auto_selected_typed = typed.ToWString();
-	}
+	void SetAutoSelectedTyped(const String& typed) { auto_selected_typed = typed.ToWString(); }
+	void ClearAutoSelectedTyped() { auto_selected_typed.Clear(); }
+	bool IsAutoSelected() const { return !auto_selected_typed.IsEmpty(); }
 
-	void ClearAutoSelectedTyped()
-	{
-		auto_selected_typed.Clear();
-	}
+	bool HandleAutoSelectedKey(dword key, int count, PopSlave::PopupHint& hint, bool& send_hint);
 
-	bool IsAutoSelected() const
-	{
-		return !auto_selected_typed.IsEmpty();
-	}
-
-	bool HandleAutoSelectedKey ( dword key, int count, PopSlave::PopupHint& hint, bool& send_hint );
-
-	virtual void AcceptSuffix ( const PopSlave::PopupHint& hint, String suffix );
+	virtual void AcceptSuffix(const PopSlave::PopupHint& hint, String suffix);
 	virtual bool UnacceptSuffix();
-	virtual void Cancel() {} // when user closes popup without make a selection, eg by Esc key.
+	virtual void Cancel() {}
 
-	virtual PopMainEx& SetAutoPopUp ( bool popup = true )
+	virtual PopMainEx& SetAutoPopUp(bool popup = true) { noautopopup = !popup; return *this; }
+	virtual bool       GetAutoPopup() const { return !noautopopup; }
+
+	virtual PopMainEx& SetAutoComplete(bool v = true) { autocomplete = v; return *this; }
+	virtual bool       GetAutoComplete() const { return autocomplete; }
+
+	virtual PopMainEx& SetAutoSelect(bool v = true) { noautoselect = !v; return *this; }
+	virtual bool       GetAutoSelect() const { return !noautoselect; }
+
+	PopSlave*       GetSlave() { return man; }
+	const PopSlave* GetSlave() const { return man; }
+
+	void SetPopSlave(PopSlave* _new)
 	{
-		noautopopup = !popup;
-		return *this;
-	}
-
-	virtual bool GetAutoPopup() const
-	{
-		return !noautopopup;
-	}
-
-	virtual PopMainEx& SetAutoComplete ( bool v = true )
-	{
-		autocomplete = v;
-		return *this;
-	}
-
-	virtual bool GetAutoComplete() const
-	{
-		return autocomplete;
-	}
-
-	virtual PopMainEx& SetAutoSelect ( bool v = true )
-	{
-		noautoselect = !v;
-		return *this;
-	}
-
-	virtual bool GetAutoSelect() const
-	{
-		return !noautoselect;
-	}
-
-
-	Ctrl& GetMain()
-	{
-		return *reinterpret_cast<Ctrl*> (
-				   reinterpret_cast<char*> ( this ) - delta
-			   );
-	}
-
-	const Ctrl& GetMain() const
-	{
-		return const_cast<const Ctrl&> (
-				   const_cast<PopMainEx&> ( *this ).GetMain()
-			   );
-	}
-
-
-	PopSlave* GetSlave()
-	{
-		return man;
-	}
-
-	const PopSlave* GetSlave() const
-	{
-		return man;
-	}
-
-	void SetPopSlave ( PopSlave* _new )
-	{
-		if ( man )
+		if(man == _new)
+			return;
+		if(man && man->GetMainEx() == this)
 			man->ClearMainEx();
-
 		man = _new;
-
-		man->SetMainEx ( this );
+		if(man)
+			man->SetMainEx(this);
 	}
 
-	Event<>              WhenSelect;
+	void DetachSlave(const PopSlave* s)
+	{
+		if(man == s)
+			man = nullptr;
+	}
+
+	Event<> WhenSelect;
 
 protected:
-	PopSlave  *man;
-	union
-	{
-
-		struct
-		{
-
-			bool noautopopup:1;
-			bool autocomplete:1;
-			bool noautoselect:1;
-			bool bit3:1; // make available to derived class
-			bool bit4:1;
-			bool bit5:1;
-			bool bit6:1;
-			bool bit7:1;
-			uint8 len_of_suffix_just_accepted;
-		};
-
-		int16 dummy;
-	};
-	const uint16 delta; // delta is used to convert this to WithPopUp<T>
-	WString auto_selected_typed;
+	PopSlave* man = nullptr;
+	bool      noautopopup : 1 = false;
+	bool      autocomplete : 1 = false;
+	bool      noautoselect : 1 = false;
+	bool      leaf_only : 1 = false;
+	int       len_of_suffix_just_accepted = 0;
+	WString   auto_selected_typed;
 };
 
-bool PopSlave::GetAutoPopUp() const
+inline bool PopSlave::GetAutoPopUp() const
 {
 	return GetMainEx() && GetMainEx()->GetAutoPopup();
 }
 
-bool PopSlave::GetAutoComplete() const
+inline bool PopSlave::GetAutoComplete() const
 {
 	return GetMainEx() && GetMainEx()->GetAutoComplete();
 }
 
-bool PopSlave::GetAutoSelect() const
+inline bool PopSlave::GetAutoSelect() const
 {
 	return GetMainEx() && GetMainEx()->GetAutoSelect();
 }
 
-void WithPopupSetup ( Ctrl& c, MultiButtonFrame& frame, PopMainEx& ex );
+void WithPopupSetup(Ctrl& c, MultiButtonFrame& frame, PopMainEx& ex);
 
-template <CtrlClass T>class WithPopup : public T, public PopMainEx
-{
+template <CtrlClass T>
+class WithPopup : public T, public PopMainEx {
+public:
+	using Self   = WithPopup<T>;
+	using Parent = T;
 
-	public:
-	typedef WithPopup<T> _Self;
-	typedef T			 _Parent;
+	WithPopup() { WithPopupSetup(*this, frame, *this); }
 
-	WithPopup() : PopMainEx ( static_cast<uint16>(sizeof ( T ) ) )
+	Ctrl& GetMain() override { return *this; }
+
+	Self& SetButtonStyle(const MultiButton::Style& style)
 	{
-		static_assert( sizeof(T) <= std::numeric_limits<uint16>::max(),
-			"Ctrl size exceeds the designed limitation of 65535"
-		);
-		
-		WithPopupSetup ( *this, frame, *this );
-	}
-
-
-	_Self& SetButtonStyle ( const MultiButton::Style& style )
-	{
-		frame.SetStyle ( style );
-		return *this;
-	}
-	
-	bool Key ( dword key, int count ) override;
-	
-	bool IsPopupOpen()
-	{
-		return man && man->GetCtrl()->IsOpen();
-	}
-
-	bool LeafOnly() const
-	{
-		return bit7;
-	}
-
-	_Self& LeafOnly ( bool b )
-	{
-		bit7 = b;
+		frame.SetStyle(style);
 		return *this;
 	}
 
-	GateN<dword, int> OnMainKey; //(dword key, int rep);
+	bool Key(dword key, int count) override;
+
+	bool IsPopupOpen() const { return man && man->IsOpen(); }
+
+	bool  LeafOnly() const { return leaf_only; }
+	Self& LeafOnly(bool b) { leaf_only = b; return *this; }
+
+	Upp::Gate<dword, int> OnMainKey;
 
 protected:
 	void Unpop()
 	{
-		if ( man && man->GetMainCtrl() == this )
+		if(man && man->GetMainCtrl() == this)
 			man->Unpop();
 	}
-	
+
 	void GotFocus() override
 	{
-		_Parent::GotFocus();
+		Parent::GotFocus();
 		frame.RefreshFrame();
 	}
+
 	void LostFocus() override
 	{
 		ClearAutoSelectedTyped();
 		Unpop();
-		_Parent::LostFocus();
+		Parent::LostFocus();
 		frame.RefreshFrame();
 	}
-	
-	void State ( int reason ) override
+
+	void State(int reason) override
 	{
-	
-		if ( reason == static_cast<int> ( Ctrl::POSITION ) && IsPopupOpen() )
-		{
+		if(reason == static_cast<int>(Ctrl::POSITION) && IsPopupOpen()) {
 			Rect rt;
-			man->NegotiateSizePosition ( rt );
-			man->PopUp ( rt );
+			man->NegotiateSizePosition(rt);
+			man->PopUp(rt);
 		}
-	
-		else
-			if ( !this->IsVisible() )
-				Unpop();
-	
-		this->_Parent::State ( reason );
+		else if(!this->IsVisible()) {
+			Unpop();
+		}
+		this->Parent::State(reason);
 	}
 
-protected:
 	MultiButtonFrame frame;
-
-
 };
 
 template <CtrlClass T>
-bool WithPopup<T>::Key ( dword key, int count )
+bool WithPopup<T>::Key(dword key, int count)
 {
-	if ( man )
-	{
+	if(man) {
 		PopSlave::PopupHint hint;
-
-		switch ( key )
-		{
-
-			case K_ALT_DOWN:
-
-			case K_ALT_UP:
-				ClearAutoSelectedTyped();
-
-				if ( IsPopupOpen() )
-				{
-					Unpop();
-
-				}
-
-				else
-				{
-					hint.reason = PopSlave::HintReason::Show;
-					this->GetPopupHint ( hint );
-					hint.text.Clear();
-					man->AddHint ( hint, this );
-				}
-
-				return true;
-
-			default:
-
-				if ( IsPopupOpen() && man->DoKey ( key, count ) )
-					return true;
-		}
-
-		if ( OnMainKey && OnMainKey ( key, count ) )
+		switch(key) {
+		case K_ALT_DOWN:
+		case K_ALT_UP:
+			ClearAutoSelectedTyped();
+			if(IsPopupOpen()) {
+				Unpop();
+			}
+			else {
+				hint.reason = PopSlave::HintReason::Show;
+				this->GetPopupHint(hint);
+				hint.text.Clear();
+				man->AddHint(hint, this);
+			}
 			return true;
 
-		if ( !IsPopupOpen() )
-		{
+		default:
+			if(IsPopupOpen() && man->DoKey(key, count))
+				return true;
+		}
+
+		if(OnMainKey && OnMainKey(key, count))
+			return true;
+
+		if(!IsPopupOpen()) {
 			bool send_hint = false;
-			if ( HandleAutoSelectedKey ( key, count, hint, send_hint ) )
-			{
-				if ( send_hint && GetAutoPopup() )
-					man->AddHint ( hint, this );
+			if(HandleAutoSelectedKey(key, count, hint, send_hint)) {
+				if(send_hint && GetAutoPopup())
+					man->AddHint(hint, this);
 				len_of_suffix_just_accepted = 0;
 				return true;
 			}
 		}
 
-		if ( ( key == K_BACKSPACE && len_of_suffix_just_accepted != 0 && UnacceptSuffix() )
-			 ||	this->T::Key ( key, count )
-		   )
-		{
+		if((key == K_BACKSPACE && len_of_suffix_just_accepted != 0 && UnacceptSuffix()) ||
+		   this->T::Key(key, count)) {
 			ClearAutoSelectedTyped();
 			hint.reason = PopSlave::HintReason::Changed;
-			this->GetPopupHint ( hint );
-			hint.no_autocompletion = key == K_BACKSPACE;
+			this->GetPopupHint(hint);
+			hint.no_autocompletion = (key == K_BACKSPACE);
 
-			if ( IsPopupOpen() || GetAutoPopup() )
-			{
-				man->AddHint ( hint, this );
-			}
+			if(IsPopupOpen() || GetAutoPopup())
+				man->AddHint(hint, this);
 
 			len_of_suffix_just_accepted = 0;
-
 			return true;
 		}
 	}
 
-	return ( OnMainKey && OnMainKey ( key, count ) ) || this->T::Key ( key, count );
+	return (OnMainKey && OnMainKey(key, count)) || this->T::Key(key, count);
 }
 
 using EditEz = WithPopup<EditKeyValue>;
 
 END_NAMESPACE
-
-#endif

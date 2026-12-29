@@ -1,99 +1,62 @@
 #include "../../CtrlLibExt.h"
 
-
 BEGIN_NAMESPACE_LZ
 
-Cell::Cell ( String s )
+CellCtrl::CellCtrl(Ctrl* c, bool owned)
+	: ctrl(c)
 {
-	pCellData = new CellT<String> ( s );
+	if(owned && c)
+		owned_ctrl = c;
 }
 
-Cell::Cell ( lz::StrLiteral text, bool isT )
+CellCtrl::~CellCtrl()
 {
-	if ( text.get() == nullptr ) [[unlikely]]
-		pCellData = nullptr;
-	else if (CellData* p = reinterpret_cast<CellData*>(
-				const_cast<char*>(text.get())
-		);	(AsInt(p) & 7) == 0
-	)[[unlikely]]
-	{
-//		ptr_as_int p(reinterpret_cast<CellData*>(
-//			const_cast<char*>(text.get())
-//		));
-		pCellData = (ptr_as_int(p)+= isT ? 2: 1);
-//		LOG(String().Cat() << "In " << __func__ << ", text.p is conformant");
-//		MaskAsASCIIZPointer ( text.get() );
+	if(Ctrl* c = ctrl) {
+		Unbox(*c);
+		c->Remove();
 	}
-	else
-	{
-//		LOG("Cell::Cell( lz::StrLiteral ) : pointer not conformant");
-//		DUMP(text.get());
-//		DUMP((const void*)text.get());
-		One<CellT<String>> tmp;
-		tmp.Create(text.get(), isT);
-		pCellData = tmp.Detach();
+	// owned_ctrl destroys the owned Ctrl automatically if owned.
+}
+
+Cell::Cell(String s)
+{
+	SetCellData(new CellT<String>(std::move(s)));
+}
+
+Cell::Cell(lz::StrLiteral text, bool isT)
+{
+	if(text.get() == nullptr) [[unlikely]] {
+		raw = 0;
 	}
+	else if(ptruint addr = PtrToUInt(text.get()); (addr & 7u) == 0) {
+		raw = addr | (isT ? ptruint(2) : ptruint(1));
+	}
+	else {
+		SetCellData(new CellT<String>(text.get(), isT));
+	}
+}
+
+void Cell::Reset() noexcept
+{
+	if(raw && GetFlags() == 0)
+		delete GetCellData();
+	raw = 0;
 }
 
 Cell::~Cell()
 {
-	//Ctrl * c = reinterpret_cast<Ctrl*> ( lz::AsInt ( pCellData ) &  ~3 ) );
-
-	switch ( GetFlags() )
-	{
-	case 0:
-		delete pCellData;
-		break;
-		// case 1: break; // do nothing for ASCIIZ string literal
-
-	case 3: // Ctrl*;
-		{
-			Ctrl * c = reinterpret_cast<Ctrl*> ( AsInt(pCellData) - 3 );
-			ASSERT ( lz::AsUInt ( pCellData ) - lz::AsUInt ( c ) == 3 );
-			// it's weired, but our ctrl will be responsible to free
-			// its Box parent if any and registered to be deallocated
-			// by setting its owned flag
-			Ctrl * p = c->GetParent();
-			if(p && dynamic_cast<_detail::Box*>(p)!=nullptr )
-			{
-				p->Remove();
-				if(IsOwned( p)){
-					LOG("An owned Box is deallocated");
-					delete p;
-				}else{
-					LOG("A box that's not owned");
-				}
-			}
-
-			c->Remove();
-	
-			if ( IsOwned ( c ) )
-			{
-				delete c;
-			}
-	
-			break;
-		}
-	}
+	Reset();
 }
 
-const char * Cell::GetDataPChar() const
+const char* Cell::GetDataPChar() const
 {
-	if ( pCellData == nullptr )
+	if(!raw)
 		return nullptr;
-
-	switch ( GetFlags() )
-	{
-
-		case 1:
-			return reinterpret_cast<const char*>(AsUInt(pCellData) - 1);
-		case 2:
-			return t_(reinterpret_cast<const char*>(AsUInt(pCellData) - 2));
-		case 3:// Ctrl.
-			return nullptr;
+	switch(GetFlags()) {
+	case 1: return reinterpret_cast<const char*>(raw & ~ptruint(3));
+	case 2: return t_(reinterpret_cast<const char*>(raw & ~ptruint(3)));
+	default: return GetCellData()->GetDataPChar();
 	}
-
-	return pCellData->GetDataPChar();
 }
 
 END_NAMESPACE

@@ -2,20 +2,31 @@
 
 namespace lz::ofx {
 
+struct ParserTestAccess {
+	static const auto& Keys() { return Parser::keys; }
+	static const auto& Tags() { return Parser::tags; }
+	static bool ReadKeyValue(Parser& p, Parser::Input& in, int k, std::string& v) { return p.ReadKeyValue(in, k, v); }
+	static bool ReadHeader(Parser& p, Parser::Input& in, Parser::Info& info) { return p.ReadHeader(in, info); }
+	static bool ReadTag(Parser& p, Parser::Input& in, Parser::Info& info, int idx) { return p.ReadTag(in, info, idx); }
+	static int  ReadTag(Parser& p, Parser::Input& in, Parser::Info& info) { return p.ReadTag(in, info); }
+	static bool SkipToTag(Parser& p, Parser::Input& in, const char* tag, bool close = false) { return p.SkipToTag(in, tag, close); }
+	static bool ReadSignOnMsgSRSV1(Parser& p, Parser::Input& in, Parser::Info& info) { return p.ReadSignOnMsgSRSV1(in, info); }
+	static bool ReadSTMTTRN(Parser& p, Parser::Input& in, Parser::Info& info) { return p.ReadSTMTTRN(in, info); }
+};
+
 TEST(ParserTest, TagsAndKeys)
 {
-	lz::Parser _;
-	for(auto k : _.keys)
-		EXPECT_TRUE(_.IndexOfKey(k)!=-1);
-	for(auto t : _.tags)
-		EXPECT_TRUE(_.IndexOfTag(t)!=-1);
-	EXPECT_EQ(_.IndexOfKey("OFX"), -1);
-	EXPECT_EQ(_.IndexOfTag("OFXHEADER"), -1);
+	for(auto k : ParserTestAccess::Keys())
+		EXPECT_NE(Parser::IndexOfKey(k), -1);
+	for(auto t : ParserTestAccess::Tags())
+		EXPECT_NE(Parser::IndexOfTag(t), -1);
+	EXPECT_EQ(Parser::IndexOfKey("OFX"), -1);
+	EXPECT_EQ(Parser::IndexOfTag("OFXHEADER"), -1);
 }
 
 TEST(ParserTest, ReadKeyValue)
 {
-	char buff[]=
+	const char buff[] =
 R"(OFXHEADER:100
 DATA:OFXSGML
 VERSION:102
@@ -26,33 +37,33 @@ COMPRESSION:NONE
 OLDFILEUID:NONE
 NEWFILEUID:NONE)";
 
-	lz::Parser _;
+	lz::Parser p;
 	std::string value;
-	BuffInput in(buff, sizeof(buff)-1);
-	_.ReadKeyValue(in, _.IndexOfKey("OFXHEADER"), value);
+	BuffInput in(buff, sizeof(buff) - 1);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("OFXHEADER"), value));
 	EXPECT_EQ(value, "100");
-	_.ReadKeyValue(in, _.IndexOfKey("DATA"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("DATA"), value));
 	EXPECT_EQ(value, "OFXSGML");
-	_.ReadKeyValue(in, _.IndexOfKey("VERSION"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("VERSION"), value));
 	EXPECT_EQ(value, "102");
-	_.ReadKeyValue(in, _.IndexOfKey("SECURITY"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("SECURITY"), value));
 	EXPECT_EQ(value, "NONE");
-	_.ReadKeyValue(in, _.IndexOfKey("ENCODING"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("ENCODING"), value));
 	EXPECT_EQ(value, "USASCII");
-	_.ReadKeyValue(in, _.IndexOfKey("CHARSET"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("CHARSET"), value));
 	EXPECT_EQ(value, "1252");
-	_.ReadKeyValue(in, _.IndexOfKey("COMPRESSION"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("COMPRESSION"), value));
 	EXPECT_EQ(value, "NONE");
-	_.ReadKeyValue(in, _.IndexOfKey("OLDFILEUID"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("OLDFILEUID"), value));
 	EXPECT_EQ(value, "NONE");
-	_.ReadKeyValue(in, _.IndexOfKey("NEWFILEUID"), value);
+	EXPECT_TRUE(ParserTestAccess::ReadKeyValue(p, in, Parser::IndexOfKey("NEWFILEUID"), value));
 	EXPECT_EQ(value, "NONE");
-	EXPECT_TRUE(in.peek()==EOF);
+	EXPECT_EQ(in.peek(), EOF);
 }
 
 TEST(ParserTest, ReadHeader)
 {
-	char buff[]=
+	const char buff[] =
 R"(OFXHEADER:100
 DATA:OFXSGML
 VERSION:102
@@ -64,59 +75,55 @@ OLDFILEUID:NONE
 NEWFILEUID:NONE
 )";
 
-	lz::Parser _;
-	std::string value;
-	BuffInput in(buff, sizeof(buff)-1);
+	lz::Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
 	Parser::Info info;
-	//DataSet ds;
-	EXPECT_TRUE(_.ReadHeader(in, info));
+	EXPECT_TRUE(ParserTestAccess::ReadHeader(p, in, info));
 	EXPECT_TRUE(info.ds.Contains("header"));
 	auto& hdr = info.ds["header"];
 	EXPECT_EQ(hdr["OFXHEADER"].Get<Upp::String>(), "100");
 	EXPECT_EQ(hdr["DATA"].Get<Upp::String>(), "OFXSGML");
 	EXPECT_EQ(hdr["VERSION"].Get<Upp::String>(), "102");
-	EXPECT_EQ(hdr["SECURITY"].Get<Upp::String>(),"NONE");
-	EXPECT_EQ(hdr["ENCODING"].Get<Upp::String>(),"USASCII");
-	EXPECT_EQ(hdr["CHARSET"].Get<Upp::String>(),"1252");
-	EXPECT_EQ(hdr["COMPRESSION"].Get<Upp::String>(),"NONE");
-	EXPECT_EQ(hdr["OLDFILEUID"].Get<Upp::String>(),"NONE");
-	EXPECT_EQ(hdr["NEWFILEUID"].Get<Upp::String>(),"NONE");
+	EXPECT_EQ(hdr["SECURITY"].Get<Upp::String>(), "NONE");
+	EXPECT_EQ(hdr["ENCODING"].Get<Upp::String>(), "USASCII");
+	EXPECT_EQ(hdr["CHARSET"].Get<Upp::String>(), "1252");
+	EXPECT_EQ(hdr["COMPRESSION"].Get<Upp::String>(), "NONE");
+	EXPECT_EQ(hdr["OLDFILEUID"].Get<Upp::String>(), "NONE");
+	EXPECT_EQ(hdr["NEWFILEUID"].Get<Upp::String>(), "NONE");
 }
 
-TEST(ParserTest, ReadTag) // also tested is SkipToTag
+TEST(ParserTest, ReadTag)
 {
-	char buff[]="<OFX><SIGNONMSGSRSV1><SONRS><STATUS></OFX><GAME><CODE>0<SEVERITY>";
+	const char buff[] = "<OFX><SIGNONMSGSRSV1><SONRS><STATUS></OFX><GAME><CODE>0<<SEVERITY>";
 
-	Parser _;
-	BuffInput in(buff, sizeof(buff)-1);
+	Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
 	Parser::Info info;
-	
-	EXPECT_FALSE(_.ReadTag(in,info, _.IndexOfTag("SIGNONMSGSRSV1")));
-	EXPECT_TRUE(_.ReadTag(in,info, _.IndexOfTag("OFX")));
-	EXPECT_FALSE(_.ReadTag(in,info, _.IndexOfTag("OFX")));
-	EXPECT_TRUE(_.ReadTag(in,info, _.IndexOfTag("SIGNONMSGSRSV1")));
-	EXPECT_TRUE(_.ReadTag(in,info)==_.IndexOfTag("SONRS"));
-	EXPECT_TRUE(_.ReadTag(in,info)==_.IndexOfTag("STATUS"));
-	EXPECT_TRUE(_.ReadTag(in,info)==-_.IndexOfTag("OFX")-2); // close tag
-	EXPECT_TRUE(_.ReadTag(in,info)== -1); // invalid tag
-	EXPECT_TRUE(_.SkipToTag(in,"SEVERITY"));
+
+	EXPECT_FALSE(ParserTestAccess::ReadTag(p, in, info, Parser::IndexOfTag("SIGNONMSGSRSV1")));
+	EXPECT_TRUE(ParserTestAccess::ReadTag(p, in, info, Parser::IndexOfTag("OFX")));
+	EXPECT_FALSE(ParserTestAccess::ReadTag(p, in, info, Parser::IndexOfTag("OFX")));
+	EXPECT_TRUE(ParserTestAccess::ReadTag(p, in, info, Parser::IndexOfTag("SIGNONMSGSRSV1")));
+	EXPECT_EQ(ParserTestAccess::ReadTag(p, in, info), Parser::IndexOfTag("SONRS"));
+	EXPECT_EQ(ParserTestAccess::ReadTag(p, in, info), Parser::IndexOfTag("STATUS"));
+	EXPECT_EQ(ParserTestAccess::ReadTag(p, in, info), -Parser::IndexOfTag("OFX") - 2);
+	EXPECT_EQ(ParserTestAccess::ReadTag(p, in, info), -1);
+	// Verifies nested '<' in <<SEVERITY> is not skipped over
+	EXPECT_TRUE(ParserTestAccess::SkipToTag(p, in, "SEVERITY"));
 }
 
-TEST(ParserTest,ReadSignOnMsgSRSV1)
+TEST(ParserTest, ReadSignOnMsgSRSV1)
 {
-	char buff[]="<DTACCTUP>20241012065958<INTU.BID>00005</SONRS></SIGNONMSGSRSV1>";
-	
-	Parser _;
-	BuffInput in(buff, sizeof(buff)-1);
+	const char buff[] = "<DTACCTUP>20241012065958<INTU.BID>00005</SONRS></SIGNONMSGSRSV1>";
+	Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
 	Parser::Info info;
-	info.tag_stack.push_back(0);
-	EXPECT_TRUE(_.ReadSignOnMsgSRSV1(in,info));
+	EXPECT_TRUE(ParserTestAccess::ReadSignOnMsgSRSV1(p, in, info));
 }
-
 
 TEST(ParserTest, ReadSTMTTRN)
 {
-	char buff[]=
+	const char buff[] =
 R"(
 <TRNTYPE>CREDIT
 <DTPOSTED>20241101000000.000[-5:EDT]
@@ -125,25 +132,22 @@ R"(
 <NAME>PAYMENT RECEIVED - THANK YOU
 </STMTTRN>
 )";
-	Enter e(false);
-	Parser _;
-	BuffInput in(buff, sizeof(buff)-1);
+	Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
 	Parser::Info info;
-	e.Log("-=-=-=-=-=-=");
-	EXPECT_TRUE(_.ReadSTMTTRN(in, info));
-	e.Log("-=-=-=-==-=****");
+	EXPECT_TRUE(ParserTestAccess::ReadSTMTTRN(p, in, info));
 	auto& r = info.stmt_trans();
-	EXPECT_TRUE(r.RecordCount() == 1);
-	EXPECT_TRUE(r("TRNTYPE").Get<String>()=="CREDIT");
-	EXPECT_EQ(r("DTPOSTED").Get<Time>(), Time(2024,11,1,0,0,0));
-	EXPECT_TRUE(r("TRNAMT").Get<double>()==26.48);
-	EXPECT_TRUE(r("FITID").Get<String>()=="5000230212850011202411012040245");
-	EXPECT_TRUE(r("NAME").Get<String>()=="PAYMENT RECEIVED - THANK YOU");
+	EXPECT_EQ(r.RecordCount(), 1);
+	EXPECT_EQ(r("TRNTYPE").Get<String>(), "CREDIT");
+	EXPECT_EQ(r("DTPOSTED").Get<Time>(), Time(2024, 11, 1, 0, 0, 0));
+	EXPECT_DOUBLE_EQ(r("TRNAMT").Get<double>(), 26.48);
+	EXPECT_EQ(r("FITID").Get<String>(), "5000230212850011202411012040245");
+	EXPECT_EQ(r("NAME").Get<String>(), "PAYMENT RECEIVED - THANK YOU");
 }
 
 TEST(ParserTest, Parse)
 {
-	char buff[]=
+	const char buff[] =
 R"(OFXHEADER:100
 DATA:OFXSGML
 VERSION:102
@@ -165,52 +169,51 @@ NEWFILEUID:NONE
 <AVAILBAL><BALAMT>3837.24<DTASOF>20241012065958</AVAILBAL>
 </STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>)";
 
-	Parser _;
-	BuffInput in(buff, sizeof(buff)-1);
+	Parser p;
+	BuffInput in(buff, sizeof(buff) - 1);
 	Parser::Info info;
-	EXPECT_TRUE(_.Parse(in, info));
-	EXPECT_EQ(info.stmt_hdr()("LEDGERBALAMT").Get<double>(), 4000.99);
-	EXPECT_EQ(info.stmt_hdr()("LEDGERBALDTASOF").Get<Time>(),Time(2024,10,12,6,59,58));
+	EXPECT_TRUE(p.Parse(in, info));
+	EXPECT_DOUBLE_EQ(info.stmt_hdr()("LEDGERBALAMT").Get<double>(), 4000.99);
+	EXPECT_EQ(info.stmt_hdr()("LEDGERBALDTASOF").Get<Time>(), Time(2024, 10, 12, 6, 59, 58));
 }
 
-TEST(ParserTest, ParseTan1880File)
+TEST(ParserTest, ParseOfx2XmlBomCommentsAndNumericEntities)
 {
-	const char* path = "/home/lance/TestData/tan1880.ofx";
-	if(!Upp::FileExists(path))
-		GTEST_SKIP();
+	std::string buff = "\xEF\xBB\xBF"
+R"(<?xml version="1.0" encoding="UTF-8"?>
+<!-- generated by bank -->
+<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
+<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS></SONRS></SIGNONMSGSRSV1>
+<CREDITCARDMSGSRSV1><CCSTMTTRNRS><TRNUID>0</TRNUID><CCSTMTRS><CURDEF>CAD</CURDEF>
+<CCACCTFROM><ACCTID>CARD-9999</ACCTID></CCACCTFROM>
+<BANKTRANLIST><DTSTART>20261201</DTSTART><DTEND>20261224</DTEND>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261210120000</DTPOSTED><TRNAMT>-12.34</TRNAMT>
+<FITID>FIT-1</FITID><NAME>A&amp;W &#35;123 &#x26; Co&#39;s</NAME><MEMO>CAF&#xC9;
+LINE2</MEMO></STMTTRN>
+</BANKTRANLIST>
+<LEDGERBAL><BALAMT>-12.34</BALAMT><DTASOF>20261224120000</DTASOF></LEDGERBAL>
+</CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>)";
+
 	Parser p;
+	BuffInput in(buff.data(), buff.size());
 	Parser::Info info;
-	bool ok = p.Parse(path, info);
-	if(info.HasError()) {
-		auto& et = info.error_table();
-		for(et.First(); !et.Eof(); et.Next())
-			Upp::Cout() << "OFX ERROR: " << et(0).Get<String>() << "\n";
-	}
-	EXPECT_TRUE(ok);
+	EXPECT_TRUE(p.Parse(in, info));
 	EXPECT_FALSE(info.HasError());
-	EXPECT_EQ(info.stmt_hdr().RecordCount(), 1);
-	auto& hdr = info.stmt_hdr();
-	hdr.First();
-	EXPECT_EQ(TrimBoth(hdr("ACCTID").Get<String>()), "4xxxxxx80");
-	EXPECT_EQ(TrimBoth(hdr("CURDEF").Get<String>()), "CAD");
-	EXPECT_DOUBLE_EQ(hdr("LEDGERBALAMT").Get<double>(), 19.85);
-	EXPECT_DOUBLE_EQ(hdr("AVAILBALAMT").Get<double>(), 196.85);
-	auto& trn = info.stmt_trans();
-	EXPECT_EQ(trn.RecordCount(), 10);
-	int count = 0;
-	for(trn.First(); !trn.Eof(); trn.Next()) {
-		String fitid = TrimBoth(trn("FITID").Get<String>());
-		Time dt = trn("DTPOSTED").Get<Time>();
-		double amt = trn("TRNAMT").Get<double>();
-		String name = TrimBoth(trn("NAME").Get<String>());
-		String memo = TrimBoth(trn("MEMO").Get<String>());
-		String trntype = TrimBoth(trn("TRNTYPE").Get<String>());
-		Upp::Cout() << count << ": " << trntype << " | " << dt
-		            << " | " << amt << " | " << fitid << " | " << name
-		            << " | " << memo << "\n";
-		++count;
-	}
-	EXPECT_EQ(count, 10);
+	EXPECT_EQ(info.stmt_hdr()("ACCTID").Get<String>(), "CARD-9999");
+	EXPECT_EQ(info.stmt_trans().RecordCount(), 1);
+	EXPECT_EQ(info.stmt_trans()("NAME").Get<String>(), "A&W #123 & Co's");
+	EXPECT_EQ(info.stmt_trans()("MEMO").Get<String>(), "CAF\xC3\x89\nLINE2");
+}
+
+TEST(ParserTest, BuffInputHandlesHighBytes)
+{
+	const char bytes[] = {'A', '\xFF', 'B'};
+	BuffInput in(bytes, sizeof(bytes));
+	EXPECT_EQ(in.read(), 'A');
+	EXPECT_EQ(in.peek(), 0xFF);
+	EXPECT_EQ(in.read(), 0xFF);
+	EXPECT_EQ(in.read(), 'B');
+	EXPECT_EQ(in.read(), EOF);
 }
 
 TEST(ParserTest, ParseRogers1224File)
@@ -221,11 +224,6 @@ TEST(ParserTest, ParseRogers1224File)
 	Parser p;
 	Parser::Info info;
 	bool ok = p.Parse(path, info);
-	if(info.HasError()) {
-		auto& et = info.error_table();
-		for(et.First(); !et.Eof(); et.Next())
-			Upp::Cout() << "OFX ERROR: " << et(0).Get<String>() << "\n";
-	}
 	EXPECT_TRUE(ok);
 	EXPECT_FALSE(info.HasError());
 	EXPECT_EQ(info.stmt_hdr().RecordCount(), 1);
@@ -245,31 +243,6 @@ TEST(ParserTest, ParseRogers1224File)
 	EXPECT_EQ(TrimBoth(trn("FITID").Get<String>()), "20261223000000D530055134426357800156924229");
 	EXPECT_EQ(TrimBoth(trn("NAME").Get<String>()), "COSTCO WHOLESALE W531");
 	EXPECT_TRUE(trn("MEMO").IsNull());
-}
-
-TEST(ParserTest, ParseOfx2XmlFeatures)
-{
-	char buff[] =
-R"(<?xml version="1.0" encoding="UTF-8"?>
-<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
-<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS></SONRS></SIGNONMSGSRSV1>
-<CREDITCARDMSGSRSV1><CCSTMTTRNRS><TRNUID>0</TRNUID><CCSTMTRS><CURDEF>CAD</CURDEF>
-<CCACCTFROM><ACCTID>CARD-9999</ACCTID></CCACCTFROM>
-<BANKTRANLIST><DTSTART>20261201</DTSTART><DTEND>20261224</DTEND>
-<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261210120000</DTPOSTED><TRNAMT>-12.34</TRNAMT>
-<FITID>FIT-1</FITID><NAME>A&amp;W #123</NAME></STMTTRN>
-</BANKTRANLIST>
-<LEDGERBAL><BALAMT>-12.34</BALAMT><DTASOF>20261224120000</DTASOF></LEDGERBAL>
-</CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>)";
-
-	Parser p;
-	BuffInput in(buff, sizeof(buff) - 1);
-	Parser::Info info;
-	EXPECT_TRUE(p.Parse(in, info));
-	EXPECT_FALSE(info.HasError());
-	EXPECT_EQ(info.stmt_hdr()("ACCTID").Get<String>(), "CARD-9999");
-	EXPECT_EQ(info.stmt_trans().RecordCount(), 1);
-	EXPECT_EQ(info.stmt_trans()("NAME").Get<String>(), "A&W #123");
 }
 
 }

@@ -1,0 +1,13 @@
+LAYOUT(BarcodeTestLayout, 564, 416)
+	ITEM(Upp::Label, dv___0, SetLabel(t_("Enter a string:")).SetAlign(Upp::ALIGN_RIGHT).LeftPosZ(16, 76).TopPosZ(16, 21))
+	ITEM(Upp::Button, print, SetLabel(t_("Print")).LeftPosZ(248, 112).TopPosZ(12, 32))
+	ITEM(Upp::EditString, input, LeftPosZ(96, 148).TopPosZ(16, 24))
+	ITEM(Upp::Label, dv___3, SetLabel(t_("mm")).LeftPosZ(536, 24).TopPosZ(16, 21))
+	ITEM(Upp::EditInt, left, AlignRight(true).LeftPosZ(492, 40).TopPosZ(17, 19))
+	ITEM(Upp::Label, dv___5, SetLabel(t_("Top")).LeftPosZ(368, 24).TopPosZ(16, 21))
+	ITEM(Upp::EditInt, top, AlignRight(true).LeftPosZ(396, 40).TopPosZ(17, 19))
+	ITEM(Upp::Label, dv___7, SetLabel(t_("mm   Left")).LeftPosZ(440, 52).TopPosZ(16, 21))
+	ITEM(Upp::RichTextCtrl, richview, RightPosZ(4, 352).VSizePosZ(52, 32))
+	ITEM(Upp::Label, dv___9, SetLabel(t_("Display in RichTextCtrl using QTF")).RightPosZ(4, 256).BottomPosZ(3, 33))
+END_LAYOUT
+

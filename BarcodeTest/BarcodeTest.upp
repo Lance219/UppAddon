@@ -1,0 +1,12 @@
+description "Interactive test viewer for Barcode generators (Code128, EAN, ITF, PDF417)\377";
+
+uses
+	CtrlLib,
+	CtrlCoreExt;
+
+file
+	BarcodeTest.lay,
+	main.cpp;
+
+mainconfig
+	"" = "GUI";

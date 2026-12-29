@@ -90,26 +90,23 @@ const char* TypeName(FieldTypeId fid);
 // compile time type-to-id conversion
 //
 template <typename T>
-
 struct Type2Id {
-	typedef const T& return_type;
+	using return_type = const T&;
 	static constexpr FieldTypeId id = FT_UNKNOWN;
-	// static const unsigned align=4; // default 4 bytes align
 };
 
 template <>
-
 struct Type2Id<bit> {
-	typedef bool return_type;
+	using return_type = bool;
 	static constexpr FieldTypeId id = FT_BIT;
-	static constexpr unsigned align = 0; // special case, not strictly necessary
+	static constexpr unsigned align = 0;
 	static constexpr unsigned size = 0;
 };
 
 #define STDT2IDENTRY(t, tid)                                                                   \
 	template <>                                                                                \
 	struct Type2Id<t> {                                                                        \
-		typedef t return_type;                                                                 \
+		using return_type = t;                                                                 \
 		static constexpr FieldTypeId id = FT_##tid;                                            \
 		static constexpr size_t align = alignof(t);                                            \
 		static constexpr size_t size = sizeof(t);                                              \
@@ -140,7 +137,7 @@ struct Id2Type;
 #define Id2TypeEntry(Id, Type)                                                                 \
 	template <>                                                                                \
 	struct Id2Type<Id> {                                                                       \
-		typedef Type type;                                                                     \
+		using type = Type;                                                                     \
 	}
 
 Id2TypeEntry(FT_BIT, bit);
@@ -213,12 +210,22 @@ inline static const TypeInfo basic_types[] = {
 
 template <class T>
 struct Return {
-	typedef T& type;
+	using type = T&;
 };
 
 template <>
 struct Return<bit> {
-	typedef bool type;
+	using type = bool;
+};
+
+template <class T>
+struct ConstReturn {
+	using type = const T&;
+};
+
+template <>
+struct ConstReturn<bit> {
+	using type = bool;
 };
 
 int compare(FieldTypeId fid, const void* lhs, const void* rhs);

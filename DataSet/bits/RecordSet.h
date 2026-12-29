@@ -35,8 +35,17 @@ class RecordSet
 		RecordSet& operator=(RecordSet&& rs) noexcept
 		{
 			if(this != &rs) {
-				this->~RecordSet();
-				new(this) RecordSet(std::move(rs));
+				DestroyRows(0, recordCount);
+				delete[] data;
+				recordDef = std::move(rs.recordDef);
+				data = rs.data;
+				recordCount = rs.recordCount;
+				capacity = rs.capacity;
+				curRecord = rs.curRecord;
+				SetName(rs.GetName());
+				rs.data = nullptr;
+				rs.recordCount = rs.capacity = rs.curRecord = 0;
+				rs.name[0] = '\0';
 			}
 			return *this;
 		}
@@ -289,48 +298,6 @@ class RecordSet
 		}
 
 
-		//RecordSet& operator=(RecordSet&& rhs);
-
-
-//	void Dump()
-//	{
-//		for(unsigned i=0; i<recordCount;++i)
-//		{
-//			for(unsigned j=0; j<recordDef.GetFieldCount();++j)
-//				DUMP(
-//		}
-//		for(unsigned i=0; i<recordCount; ++i)
-//			DumpRecord(i, recordDef.GetRecordSize());
-//	}
-//
-//	void DumpRecord(int i, size_t size)
-//	{
-//		char * p=data+i*size;
-//		String s;
-//		LOG(String().Cat()<<"DUMPING RECORD "<<i<<" STARTING "
-//		    <<(void*)(data+i*size)<<" SIZE "<<size);
-//		for(size_t j=0; j<size; ++j)
-//		{
-//			s<<DumpByte(p[j]);
-//		}
-//		LOG(s);
-//	}
-//
-//	String DumpByte(int c)
-//	{
-//		String s;
-//		s<< Hex( (c & 0xF0)>>4 )
-//		 << Hex( c & 0xF);
-//		return s;
-//	}
-//
-//	char Hex(int c)
-//	{
-//		if(c<10)
-//			return c+'0';
-//		else
-//			return c-10+'A';
-//	}
 		static constexpr size_t max_name_len = 31;
 
 		static void DoSwapRecord ( Iterator i, Iterator j );
@@ -344,7 +311,8 @@ class RecordSet
 		int curRecord;
 
 	private:
-		RecordSet& operator= ( const RecordSet& rhs );
+		RecordSet(const RecordSet&) = delete;
+		RecordSet& operator=(const RecordSet& rhs) = delete;
 
 		Vector<int> ParseSortBy(const char* sortby);
 		void DestroyRows(int first, int end);
@@ -441,57 +409,37 @@ inline void FieldDef::FieldValue::MarkAsNotSet()
 namespace
 {
 	template <class T>
-
-	struct BitRet
-	{
-		static inline T& cast ( const void * p )
+	struct BitRet {
+		static inline const T& cast(const void* p)
 		{
-			return const_cast<T&> ( *reinterpret_cast<const T*> ( p ) );
+			return *static_cast<const T*>(p);
 		}
 	};
 
 	template <>
-
-	struct BitRet<bit>
-	{
-		static inline bool cast ( const void * p )
+	struct BitRet<bit> {
+		static inline bool cast(const void* p)
 		{
-			return p != NULL;
+			return p != nullptr;
 		}
 	};
 }
 
 template <class T>
-inline	const typename Return<T>::type FieldDef::FieldValue::Get() const
+inline typename ConstReturn<T>::type FieldDef::FieldValue::Get() const
 {
 #ifdef _DEBUG
 	auto id = Type2Id<lz::TrimIntegral<T>>::id;
-
-//	if constexpr ( std::signed_integral<T> )
-//		id = Type2Id < lz::IntOfSize < sizeof ( T ) >>::id;
-//	else
-//		if constexpr ( std::unsigned_integral<T> )
-//			id = Type2Id < lz::UIntOfSize < sizeof ( T ) >>::id;
-
-	if ( fldDef->tid != id )
-	{
+	if(fldDef->tid != id) {
 		String s;
-		s << __FILE__ << ':' << __LINE__
-		<< "[DataSet][";
-//			if(fldDef->parent)
-//				s<<fldDef->parent->name<<"][";
-		s << fldDef->name << "] using data type "
-		<< TypeName ( fldDef->tid ) << " as type "
-		<< TypeName ( id ) << " is not safe. Please double check!"
-		// <<typeid(T).name()
-		;
-		LOG ( s );
+		s << __FILE__ << ':' << __LINE__ << "[DataSet][" << fldDef->name
+		  << "] using data type " << TypeName(fldDef->tid) << " as type "
+		  << TypeName(id) << " is not safe. Please double check!";
+		LOG(s);
 	}
-
-	ASSERT ( fldDef->tid == id );
-
+	ASSERT(fldDef->tid == id);
 #endif
-	return BitRet<T>::cast ( DoGet() );
+	return BitRet<T>::cast(DoGet());
 }
 
 

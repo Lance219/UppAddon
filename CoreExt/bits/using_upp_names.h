@@ -1,6 +1,8 @@
+#pragma once
+
 using Upp::String, Upp::WString, Upp::Point,
-	Upp::uint16, Upp::dword, Upp::uint8, Upp::byte,
-	Upp::int8, Upp::int16, Upp::int32,
+	Upp::uint16, Upp::uint32, Upp::dword, Upp::uint8, Upp::byte,
+	Upp::int8, Upp::int16, Upp::int32, Upp::int64, Upp::uint64,
 	Upp::Date, Upp::Time,
 	Upp::Vector, Upp::Rect, Upp::Size,
 	Upp::Color, Upp::Value, Upp::Null, Upp::IsNull,
@@ -8,8 +10,8 @@ using Upp::String, Upp::WString, Upp::Point,
 	Upp::ALIGN_JUSTIFY, Upp::ALIGN_LEFT, Upp::ALIGN_NULL,
 	Upp::ALIGN_RIGHT, Upp::ALIGN_TOP,
 	Upp::One, Upp::t_, Upp::Moveable,
-	Upp::Single, Upp::Gate1, Upp::GateN, Upp::Event,
+	Upp::Single, Upp::Event,
 	Upp::Swap, Upp::BeepError, Upp::Panic,
-	Upp::Pte, Upp::Rect16,
+	Upp::Pte, Upp::Ptr, Upp::Rect16,
 	Upp::wchar, Upp::max, Upp::min, Upp::Buffer,
 	Upp::Array;

@@ -1,0 +1,21 @@
+description "600-DPI banded reporting engine, formula evaluator, templates, PDF export and print preview\377";
+
+uses
+	DataSet,
+	CtrlLib,
+	PdfDraw;
+
+file
+	ReportEz.h,
+	ReportEz.cpp,
+	TextBox.h,
+	TextBox.cpp,
+	ReportDataSource.h,
+	ReportDataSource.cpp,
+	ReportFormula.h,
+	ReportFormula.cpp,
+	ReportTemplate.h,
+	ReportTemplate.cpp,
+	ReportPreview.h,
+	ReportPreview.cpp;
+

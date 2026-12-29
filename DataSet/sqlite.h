@@ -1,65 +1,62 @@
-#ifndef _DataSet_sqlite_h_
-#define _DataSet_sqlite_h_
+#pragma once
 
-#include "sqlite/sqlite3.h"
+#include <plugin/sqlite3/lib/sqlite3mc_amalgamation.h>
 #include <DataSet/DataSet.h>
 
 BEGIN_NAMESPACE_LZ
-inline namespace sqlite{
-	
-class Connection
-{
+namespace sqlite {
 
-	public:
-		~Connection (){ if(_db) sqlite3_close(_db); }
-		Connection ( const Connection& )=delete;
-		Connection() : _db ( nullptr ) {}
+class Connection {
+public:
+	~Connection()
+	{
+		if(_db)
+			sqlite3_close(_db);
+	}
+	Connection(const Connection&) = delete;
+	Connection& operator=(const Connection&) = delete;
+	Connection() = default;
 
-		Connection ( Connection && con )
-		{
+	Connection(Connection&& con) noexcept
+		: _db(con._db)
+	{
+		con._db = nullptr;
+	}
+
+	explicit Connection(const char* file);
+
+	Connection& operator=(Connection&& con) noexcept
+	{
+		if(this != &con) {
+			if(_db)
+				sqlite3_close(_db);
 			_db = con._db;
 			con._db = nullptr;
 		}
+		return *this;
+	}
 
-		Connection ( const char * file );
+	RecordSet Open(const char* sql) const;
+	int ExecSQL(const char* sql) const;
 
-		Connection& operator = ( Connection&& con)noexcept
-		{
-			if(this != &con) {
-				this->~Connection();
-				new(this)Connection(std::move(con));
-			}
-			return *this;
-		}
+	Upp::int64 LastInsertRowId() const
+	{
+		return _db == nullptr ? Upp::int64(Upp::Null) : sqlite3_last_insert_rowid(_db);
+	}
 
-		RecordSet Open ( const char *sql )const;
+	const char* ErrorMessage() const { return _db ? sqlite3_errmsg(_db) : ""; }
+	const char* DatabaseName() const { return _db ? sqlite3_db_filename(_db, "main") : ""; }
 
+	void BeginTrans();
+	void CommitTrans();
+	void RollBack();
 
-		int ExecSQL ( const char * sql )const;
+	bool TableExists(const char* tblname);
+	bool TableHasColumn(const char* tblname, const char* colname);
 
-		Upp::int64 LastInsertRowId()const{
-			return _db==nullptr ? Upp::Null : sqlite3_last_insert_rowid(_db);
-		}
-		
-		const char * ErrorMessage() const;
-
-
-		void BeginTrans();
-		void CommitTrans();
-		void RollBack();
-
-//			Upp::String EscapeLiteral ( const char * str );
-		const char * DatabaseName() const;
-		
-		bool TableExists ( const char * tblename );
-		bool TableHasColumn(const char* tblname, const char * colname);
-//			Upp::String ExportTableDefs();
-//			Upp::String ExportTableDef(Upp::String tble);
-	private:
-		sqlite3 * _db;
+private:
+	sqlite3* _db = nullptr;
 };
 
 }
 END_NAMESPACE
-
-#endif

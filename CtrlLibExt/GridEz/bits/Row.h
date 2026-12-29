@@ -1,66 +1,26 @@
-
-struct Row : public Moveable<Row> {
-
+struct Row : public Moveable<Row>, public CellFormatMixin {
 	class RowData {
-
 	public:
-		RowData() : rowfmt(nullptr){}
-		~RowData();
-		CellFormat& RowFormat();
-		int64 DataRowId() const;
-		RowData& DataRowId(int64 id);
+		RowData() : rowfmt(nullptr) {}
+		~RowData() = default;
 
-		int Height() const { return height; }
-
-		RowData& Height(int height);
-
-		tribool Bold() const { return rowfmt.Bold(); }
-
-		RowData& Bold(tribool v)
-		{
-			rowfmt.Bold(v);
-			return *this;
-		}
-
-		int HorzAlign() const { return rowfmt.HorzAlign(); }
-
-		RowData& HorzAlign(Alignment align)
-		{
-			rowfmt.HorzAlign(align);
-			return *this;
-		}
-
-		int VertAlign() const { return rowfmt.VertAlign(); }
-
-		RowData& VertAlign(Alignment align)
-		{
-			rowfmt.VertAlign(align);
-			return *this;
-		}
+		CellFormat& RowFormat() { return rowfmt; }
+		int64       DataRowId() const;
+		RowData&    DataRowId(int64 id);
+		int         Height() const { return height; }
+		RowData&    Height(int h);
 
 		static RowData* NewFrom(int64 dataid, int height);
-		static size_t ActualSize(bool data_external, bool rowfmt, bool cellfmt);
 
-		bool hasrowfmt : 1 = false; // has row-level CellFormat?
-
-		bool modified : 1 = false;
-
-		bool hasctrl : 1 = false;
-		bool closed : 1 = false;
-		bool noresize : 1 = false;
-
-		byte data_type : 3 = DT_NODATA; // how the row's CellData values are stored
-
+		bool   closed : 1 = false;
+		bool   noresize : 1 = false;
+		byte   data_type : 3 = DT_NODATA;
 		uint16 data_cnt = 0;
-		uint16 max_col_no = 0;
-		int height = DEFAULT_ROW_HEIGHT;
+		int    height = DEFAULT_ROW_HEIGHT;
 		uint16 level = 0;
-		// union{
-		int64 datarowid = -1;
+		int64  datarowid = -1;
 		Vector<Cell> cells;
-		// CellData * data;
-		// };
-		CellFormat rowfmt;
+		CellFormat   rowfmt;
 
 		friend struct Row;
 	};
@@ -72,119 +32,120 @@ struct Row : public Moveable<Row> {
 			return s << "External row " << RowDataId() << ", height " << Height();
 		if(DataStorage() == DT_NODATA)
 			return s << "Empty row, height " << Height();
-		for(const auto& cell : info->cells)
+		for(const auto& cell : InfoPtr()->cells)
 			s << cell.GetDataString() << ' ';
 		return s;
 	}
 
 private:
-	RowData* info;
+	// Tagged pointer / inline compact storage (strict-aliasing-safe via ptruint):
+	// low 2 bits == 0: RowData* (or 0 for empty default-height row)
+	// bit 0 == 1: single compact height (<1024) or external id (>=1024)
+	// bit 1 == 1: combined compact external id + height
+	ptruint info_raw = 0;
 
+	RowData* InfoPtr() const noexcept { return reinterpret_cast<RowData*>(info_raw); }
+	void     SetInfoPtr(RowData* p) noexcept { info_raw = reinterpret_cast<ptruint>(p); }
 
 	void AllocRowFormat();
-	bool HasRowData() const { return info != nullptr && lz::AsInt(info) % 4 == 0; }
-	bool IsClosed() const { return HasRowData() && info->closed; }
+	bool HasRowData() const noexcept { return info_raw != 0 && (info_raw & 3u) == 0; }
+	bool IsClosed() const noexcept { return HasRowData() && InfoPtr()->closed; }
 
 	void GetCombinedDataIdNHeight(int64& dataid, int& height) const;
 	Row& StoreDataIDAndHeight(int64 dataid, int height);
 
 public:
-	typedef Row Self;
-	
-	Row()
-		: info(nullptr)
-	{
-	}
+	using Self = Row;
 
+	Row() noexcept = default;
 	~Row();
 
-	int Level() const { return HasRowData() ? info->level : 0; }
-	Row& Level(uint16 level)
+	Row(const Row&) = delete;
+	Row& operator=(const Row&) = delete;
+
+	Row(Row&& rhs) noexcept
+		: info_raw(rhs.info_raw)
 	{
-		if(level != Level()) {
-			AllocRowFormat();
-			info->level = level;
+		rhs.info_raw = 0;
+	}
+
+	Row& operator=(Row&& rhs) noexcept
+	{
+		if(this != &rhs) {
+			if(HasRowData())
+				delete InfoPtr();
+			info_raw = rhs.info_raw;
+			rhs.info_raw = 0;
 		}
 		return *this;
 	}
 
-	bool IsResizable() const { return !HasRowData() || !info->noresize; }
+	int  Level() const { return HasRowData() ? InfoPtr()->level : 0; }
+	Row& Level(uint16 level)
+	{
+		if(level != Level()) {
+			AllocRowFormat();
+			InfoPtr()->level = level;
+		}
+		return *this;
+	}
+
+	bool IsResizable() const { return !HasRowData() || !InfoPtr()->noresize; }
 	Row& SetResizable(bool b = true)
 	{
 		if(b != IsResizable()) {
 			AllocRowFormat();
-			info->noresize = !b;
+			InfoPtr()->noresize = !b;
 		}
 		return *this;
 	}
 	Row& Resizable(bool b = true) { return SetResizable(b); }
 	Row& NoResizable() { return SetResizable(false); }
 
-//	Row& Bold(tribool v);
 	Cell& At(int col)
 	{
 		if(!HasRowData()) {
 			int64 dataid;
 			int height;
 			GetCombinedDataIdNHeight(dataid, height);
-			info = new RowData;
-			info->data_type = GridEz::DT_LOCAL;
-			info->Height(height);
+			RowData* rd = new RowData;
+			rd->data_type = GridEz::DT_LOCAL;
+			rd->Height(height);
+			SetInfoPtr(rd);
 		}
-
 		else {
-			info->data_type = GridEz::DT_LOCAL;
+			InfoPtr()->data_type = GridEz::DT_LOCAL;
 		}
-
-		return info->cells.At(col);
+		return InfoPtr()->cells.At(col);
 	}
 
 	const Cell& GetCell(int col) const
 	{
-		if(info && (lz::AsInt(info) & 3) == 0 && col >= 0 && col < info->cells.GetCount()) {
-			return info->cells[col];
-		}
-
+		if(HasRowData() && col >= 0 && col < InfoPtr()->cells.GetCount())
+			return InfoPtr()->cells[col];
 		return Cell::NullCell();
 	}
 
-//	tribool Bold() const { return HasRowData() ? info->Bold() : tribool::Null; }
-
-//	int HorzAlign() const { return HasRowData() ? info->HorzAlign() : ALIGN_NULL; }
-
-//	Row& HorzAlign(Alignment align);
-//	int VertAlign() const { return HasRowData() ? info->VertAlign() : ALIGN_NULL; }
-
-//	Row& VertAlign(Alignment align);
-
-    CellFormat& GetRowFormat();
-    const CellFormat& GetRowFormat() const
-    {
-            return HasRowData() ? info->rowfmt : CellFormat::NullCellFormat();
-    }
-//	CellFormat* GetRowFormat() { return HasRowData() ? &info->rowfmt : nullptr; }
-//	const CellFormat* GetRowFormat() const
-//	{
-//		return const_cast<const CellFormat*>(const_cast<Row&>(*this).GetRowFormat());
-//	}
-
-	const CellFormat& GetFormat(int) const
+	CellFormat&       GetRowFormat();
+	const CellFormat& GetRowFormat() const
 	{
-		return HasRowData() ? info->rowfmt : lz::CellFormat::NullCellFormat();
+		return HasRowData() ? InfoPtr()->rowfmt : CellFormat::NullCellFormat();
 	}
 
-	bool WithDefaultHeight() const { return Height() == DEFAULT_ROW_HEIGHT; }
-	int Height() const;
-	Row& Height(int h);
-	int64 RowDataId() const;
-	Row& RowDataId(int64 id);
+	const CellFormat& GetCellFormat() const { return GetRowFormat(); }
+	CellFormat&       MutCellFormat() { return GetRowFormat(); }
 
-	bool IsEmpty() const { return !HasRowData() || info->cells.IsEmpty(); }
+	const CellFormat& GetFormat(int) const { return GetRowFormat(); }
 
-	int DataStorage() const;
+	bool   WithDefaultHeight() const { return Height() == DEFAULT_ROW_HEIGHT; }
+	int    Height() const;
+	Row&   Height(int h);
+	int64  RowDataId() const;
+	Row&   RowDataId(int64 id);
+	bool   IsEmpty() const { return !HasRowData() || InfoPtr()->cells.IsEmpty(); }
+	int    DataStorage() const;
 	String GetText(int col) const;
-	Value GetData(int col) const;
+	Value  GetData(int col) const;
 
 	friend class GridEz;
-	CELL_FORMAT_ITEMS(GetRowFormat())
 };

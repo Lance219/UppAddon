@@ -1,4 +1,4 @@
-description "Extension to Upp::CtrlCore\377";
+description "Extension to Upp::CtrlCore (icons and Barcode rendering)\377";
 
 uses
 	CtrlCore,
@@ -7,9 +7,13 @@ uses
 file
 	CtrlCoreExt.h,
 	CtrlCoreExt.cpp,
-	src.tpp,
 	ext.iml,
-	bits/FakeCtrl.h,
-	bits/FakeCtrl.cpp,
-	bits/using_upp_names.h;
-
+	bits/using_upp_names.h,
+	Barcode readonly separator,
+	Barcode/Barcode.h,
+	Barcode/QtfBarcode.h,
+	Barcode/Code128.cpp,
+	Barcode/Ean13.cpp,
+	Barcode/itf.cpp,
+	Barcode/Pdf417.cpp,
+	Barcode/Pdf417ex.cpp;

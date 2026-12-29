@@ -3,17 +3,12 @@ description "Test for ofx (open financial exchange) library\377";
 uses
 	Core,
 	plugin/gtest,
-	ofx,
-	debug,
-	debug;
+	ofx;
 
 file
 	test.cc,
 	test.h,
-	ofxTest.cpp,
-	srcimp.tpp,
-	ofxTest.log;
+	ofxTest.cpp;
 
 mainconfig
 	"" = "";
-

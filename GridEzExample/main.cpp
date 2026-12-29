@@ -1,8 +1,4 @@
 #include <CtrlLib/CtrlLib.h>
-
-//#include <GridEz/GridEz.h>
-#include <GridCtrl/GridCtrl.h>
-#include <TabBar/TabBar.h>
 #include <CtrlLibExt/CtrlLibExt.h>
 
 using namespace Upp;
@@ -10,7 +6,6 @@ using namespace lz;
 
 #define LAYOUTFILE <GridEzExample/main.lay>
 #include <CtrlCore/lay.h>
-#include <vector>
 // problem
 // tab.Add(apple.SizePos());
 // run normally in Debug, but will crash with stack overflow
@@ -56,7 +51,7 @@ struct MyApp :  WithMainLayout<TopWindow>
 		coord.ez.SetFixedBottomRowCount(2);
 		coord.ez.SetFixedLeftColCount(2);
 		coord.ez.SetFixedRightColCount(3);
-		coord.ez.WhenMouseMove<<[=,this](Point p, dword){
+		coord.ez.WhenMouseMove << [this](Point p, dword){
 			String s;
 			GridEz::CellPoint cp=coord.ez.GridToCell(p);
 			s << "Mouse at point " << p.ToString()<<
@@ -75,13 +70,12 @@ struct MyApp :  WithMainLayout<TopWindow>
 	void InitLayoutTab();
 	
 public:
+	EditString edit;
 	GridEz accounts;
 	GridEz fs;
 	WithGridEzLayout<Ctrl> ctrl;
 	WithCoordinateTranslationLayout<Ctrl> coord;
 	WithCtrlLayout<Ctrl> layout;
-	EditString edit;
-	EditInt edit1;
 };
 
 
@@ -90,7 +84,6 @@ GUI_APP_MAIN
 	Ctrl::SkinChangeSensitive(true);
 	
 	MyApp p;
-	DUMP(sizeof(GridCtrl));
 	DUMP(sizeof(GridEz::JoinedCellManager));
 	DUMP(sizeof(Upp::Ctrl));
 	DUMP(sizeof(Upp::ScrollBar));
@@ -200,7 +193,7 @@ void MyApp::AppleFS()
 		fs.AddExternalRow(16);
 		fs.AddExternalRow(17);
 		
-		fs.WhenPaintingCell<<[=, this](CellPainter& info){return PaintCell(info);};
+		fs.WhenPaintingCell << [this](CellPainter& info){ return PaintCell(info); };
 }
 
 
@@ -276,30 +269,30 @@ static String Format(double number, unsigned decimal, const char * zeroAs)
 	number+=f;
 	ipart=(unsigned long long)number;
 	fract=(unsigned long long)((number-ipart)*mult);
-	if(ipart==0uLL && fract==0uLL && zeroAs!=NULL)
-		return s<<zeroAs;
+	if(ipart == 0uLL && fract == 0uLL && zeroAs != nullptr)
+		return s << zeroAs;
 
-	if(decimal>0)
-		s<<fract;
+	if(decimal > 0)
+		s << fract;
 	
-	if((unsigned)s.GetLength()<decimal)
-		s=String('0', decimal-s.GetLength()).Cat()<<s;
+	if((unsigned)s.GetLength() < decimal)
+		s = String('0', decimal - s.GetLength()).Cat() << s;
 
-	if(decimal>0)
-		s='.'+s;
-	if(ipart==0)
-		s="0"+s;
+	if(decimal > 0)
+		s = '.' + s;
+	if(ipart == 0)
+		s = "0" + s;
 	while(ipart)
 	{
-		int j=ipart%1000;
-		ipart /=1000;
+		int j = static_cast<int>(ipart % 1000);
+		ipart /= 1000;
 		if(ipart)
 		{
-			sprintf(buff, ",%03d", j);
+			std::snprintf(buff, sizeof(buff), ",%03d", j);
 		}else{
-			sprintf(buff, "%d", j);
+			std::snprintf(buff, sizeof(buff), "%d", j);
 		}
-		s=buff+s;
+		s = buff + s;
 	}
 	if(sign)
 		s.Insert(0,'-');
@@ -332,46 +325,10 @@ void MyApp::InitCtrlTab()
 	SetTimeCallback(-1000,[&clock]{clock.Reset();},1);
 }
 
-//static void LoadFonts(DropList& face, Index<String>& fni, bool fixed)
-//{
-//	for(int i = 0; i < Font::GetFaceCount(); i++)
-//		if(!!(Font::GetFaceInfo(i) & Font::FIXEDPITCH) == fixed) {
-//			String n = Font::GetFaceName(i);
-//			if(fni.Find(n)
-//			 < 0) {
-//				fni.Add(n);
-//				face.Add(i, n);
-//			}
-//		}
-//}
-//
-//
-//static void fillfonts(DropList& face)
-//{
-//	struct DisplayFace : public Display {
-//		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword) const {
-//			int ii = q;
-//			Font fnt = StdFont();
-//			if(!(Font::GetFaceInfo(ii) & Font::SPECIAL))
-//				fnt.Face(ii);
-//			w.DrawRect(r, paper);
-//			w.DrawText(r.left, r.top + (r.Height() - fnt.Info().GetHeight()) / 2,
-//			           Font::GetFaceName((int)q), fnt, ink);
-//		}
-//	};
-//	Index<String> fni;
-//	LoadFonts(face, fni, true);
-//	face.AddSeparator();
-//	LoadFonts(face, fni, false);
-//	face.SetIndex(0);
-//	face.SetDisplay(Single<DisplayFace>());
-//}
-
-
 static void fillfonts(DropList& face)
 {
 	struct DisplayFace : public Display {
-		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword) const {
+		void Paint(Draw& w, const Rect& r, const Value& q, Color ink, Color paper, dword) const override {
 			int ii = q;
 			Font fnt = StdFont();
 			if(!(Font::GetFaceInfo(ii) & Font::SPECIAL))

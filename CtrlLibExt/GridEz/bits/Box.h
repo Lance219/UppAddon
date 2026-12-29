@@ -1,116 +1,82 @@
-// internal header
-// so that partially visible Ctrl works nicely with GridEz
-//
-// a Box can limit the visible portion of a contained Ctrl
-//
-// a Box never OWN its child.
-namespace _detail{
-class Box: public Ctrl
-{
+// Internal header: clips partially visible child Ctrls inside GridEz.
+// A Box never owns its contained child; Boxes created by Box() are always heap-owned and freed by Unbox().
+namespace _detail {
+
+class Box : public Ctrl {
 public:
 	Box(Ctrl& c, const Rect& rect, const Rect& visible_rect)
 	{
-		Enter _(false);
 		Hold(c, rect, visible_rect);
 	}
-	
-	void Unbox(){
-		if(Ctrl* p; contained && (p=GetParent())!=nullptr)
-		{
-			Ctrl * f = contained->HasFocusDeep() ? Ctrl::GetFocusCtrl() : nullptr;
+
+	void Unbox()
+	{
+		if(Ctrl* p = GetParent(); contained && p != nullptr) {
+			Ctrl* f = contained->HasFocusDeep() ? Ctrl::GetFocusCtrl() : nullptr;
 			p->AddChild(contained, this);
 			if(f)
-			{
-				DUMP(Ctrl::GetFocusCtrl() == f);
 				f->SetFocus();
-			}
 		}
+		contained = nullptr;
 		Remove();
-		if(IsOwned(this))
-		{
-			;
-		}
 	}
-	
+
 	Box& Hold(Ctrl& c, const Rect& rect, const Rect& visible_rect)
 	{
-		Enter _(false);
-		Ctrl * f = c.HasFocusDeep() ? Ctrl::GetFocusCtrl() : nullptr;
-		_.Log("1");
+		Ctrl* f = c.HasFocusDeep() ? Ctrl::GetFocusCtrl() : nullptr;
 		contained = &c;
-		if(auto p = c.GetParent(); p != nullptr )
-		{
+		if(Ctrl* p = c.GetParent(); p != nullptr)
 			p->AddChild(this, contained);
-		}
-		_.Log("2");
 		Add(c);
-		_.Log("3");
 		SetRects(rect, visible_rect);
 		if(f)
 			f->SetFocus();
 		return *this;
 	}
-	
+
 	void SetRects(const Rect& rect, const Rect& visible_rect)
 	{
-		ASSERT(contained!=nullptr);
+		ASSERT(contained != nullptr);
 		SetRect(visible_rect);
-//		DUMP(rect - visible_rect.TopLeft());
-//		DUMP(rect);
-//		DUMP(visible_rect);
-		
 		contained->SetRect(rect - visible_rect.TopLeft());
 	}
+
 private:
-	Ctrl *contained;
+	Ctrl* contained = nullptr;
 };
 
-}
+} // namespace _detail
 
 inline bool IsBoxed(Ctrl& c)
 {
-	Ctrl * p;
-	return (p=c.GetParent())!=nullptr && dynamic_cast<_detail::Box*>(p)!=nullptr;
+	Ctrl* p = c.GetParent();
+	return p != nullptr && dynamic_cast<_detail::Box*>(p) != nullptr;
 }
 
 inline void Box(Ctrl& c, const Rect& rect, const Rect& visible_rect)
 {
-	Enter _(false);
-	static int count;
-	++count;
-	LOG("Box created");
-	LOG(count);
-//	_detail::Box b(c, rect, visible_rect);
-	ASSERT(c.GetParent() && dynamic_cast<GridEz*>(c.GetParent())!=nullptr);
-	_.Log("1");
+	ASSERT(c.GetParent() && dynamic_cast<GridEz*>(c.GetParent()) != nullptr);
 	One<_detail::Box> b;
 	b.Create(c, rect, visible_rect);
-	_.Log("2");
-	MarkAsOwned(b.Detach());
-	_.Log("3");
+	b.Detach(); // Freed when Unbox() is called or the cell Ctrl is destroyed.
 }
 
 inline void Unbox(Ctrl& c)
 {
-	Enter _(false);
-
-	if(IsBoxed(c))
-	{
-		_detail::Box* b = (_detail::Box*)c.GetParent();
+	if(IsBoxed(c)) {
+		auto* b = static_cast<_detail::Box*>(c.GetParent());
 		b->Unbox();
-		if(IsOwned(b)){
-			delete b;
-		}
+		delete b;
 	}
 }
 
 inline void CheckBox(Ctrl& c, const Rect& rect, const Rect& visible_rect)
 {
-	Enter _(false);
-	if(IsBoxed(c))
-	{
-		auto& b = *reinterpret_cast<_detail::Box*>(c.GetParent());
-		b.SetRects(rect, visible_rect);
-	}else
+	if(IsBoxed(c)) {
+		auto* b = static_cast<_detail::Box*>(c.GetParent());
+		b->SetRects(rect, visible_rect);
+	}
+	else {
 		Box(c, rect, visible_rect);
+	}
 }

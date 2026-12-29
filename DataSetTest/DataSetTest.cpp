@@ -9,21 +9,20 @@ using namespace Upp;
 
 void DataSetTest::SetUp()
 {
-	rs.AddField<char>("char") // 1
-		.AddField<bool>("bool") // 2
-		.AddField<bit>("bit") // 3
-		.AddField<int>("int") //4
-		.AddField<unsigned>("unsigned") //5
-		.AddField<double>("double") //6
-		.AddField<float>("float")//7
-		.AddField<uint16>("uint16") //8
-		.AddField<int32>("int32")//9
-		.AddField<uint64>("uint64") //10
-		.AddField<String>("String") //11
+	rs.AddField<char>("char")
+		.AddField<bool>("bool")
+		.AddField<bit>("bit")
+		.AddField<int>("int")
+		.AddField<unsigned>("unsigned")
+		.AddField<double>("double")
+		.AddField<float>("float")
+		.AddField<uint16>("uint16")
+		.AddField<int32>("int32")
+		.AddField<uint64>("uint64")
+		.AddField<String>("String")
 		.AddField<Date>("Date")
 		.AddField<Time>("Time")
 		.PhysicalLayout();
-//	RDUMP(rs.GetRecordDef());
 }
 
 TEST_F(DataSetTest, ReadWrite)
@@ -34,9 +33,9 @@ TEST_F(DataSetTest, ReadWrite)
 	EXPECT_EQ(0, rs.RecordNo());
 	rs["char"] = 'A';
 	EXPECT_EQ(rs["char"].Get<char>(), 'A');
-	rs["bool"].Get<bool>() = false;
+	rs["bool"] = false;
 	EXPECT_EQ(rs["bool"].Get<bool>(), false);
-	rs["bool"].Get<bool>() = true;
+	rs["bool"] = true;
 	EXPECT_EQ(rs["bool"].Get<bool>(), true);
 	rs["bit"].Set(false);
 	EXPECT_EQ(rs["bit"].Get<bit>(), false);
@@ -50,14 +49,14 @@ TEST_F(DataSetTest, ReadWrite)
 	EXPECT_DOUBLE_EQ(rs["double"].Get<double>(), 3.1415926);
 	rs["float"] = 1.1712f;
 	EXPECT_FLOAT_EQ(rs["float"].Get<float>(), 1.1712f);
-	rs["uint16"]=0xF37Eu;
+	rs["uint16"] = 0xF37Eu;
 	EXPECT_EQ(rs["uint16"].Get<unsigned short>(), 0xF37E);
-	rs["int32"]=-31415629;
+	rs["int32"] = -31415629;
 	EXPECT_EQ(rs["int32"].Get<int>(), -31415629);
-	rs["uint64"]=0xFEEF'107F'3E48'77ED;
-	EXPECT_EQ(rs["uint64"].Get<unsigned long long>(), 0xFEEF'107F'3E48'77ED);
-	rs["uint64"]=183987365.4897;
-	EXPECT_EQ(rs["uint64"].Get<unsigned long long>(), 183987365);
+	rs["uint64"] = 0xFEEF'107F'3E48'77EDULL;
+	EXPECT_EQ(rs["uint64"].Get<unsigned long long>(), 0xFEEF'107F'3E48'77EDULL);
+	rs["uint64"] = 183987365.4897;
+	EXPECT_EQ(rs["uint64"].Get<unsigned long long>(), 183987365ULL);
 	{
 		String s;
 		s << "1qweroiquwelasdfnz,mxvcnz;sdjg[oaiwesav;ksadl;gkaopsdg[p';dfskasd'f";
@@ -74,6 +73,26 @@ TEST_F(DataSetTest, ReadWrite)
 	}
 }
 
+TEST_F(DataSetTest, UnsignedConversionsAndNullDefaults)
+{
+	rs.Append();
+	EXPECT_TRUE(IsNull(rs["Date"].Get<Date>()));
+	EXPECT_TRUE(IsNull(rs["Time"].Get<Time>()));
+
+	// High-bit uint32 must not sign-extend into negative int64/double/float.
+	rs["unsigned"] = 3000000000u;
+	int64 i64 = 0;
+	double d = 0.0;
+	rs["unsigned"].Get(i64);
+	rs["unsigned"].Get(d);
+	EXPECT_EQ(i64, 3000000000LL);
+	EXPECT_DOUBLE_EQ(d, 3000000000.0);
+
+	// Date to String conversion must work.
+	rs["Date"] = Date(2026, 12, 28);
+	EXPECT_FALSE(rs["Date"].ToString().IsEmpty());
+}
+
 TEST_F(DataSetTest, SetNull)
 {
 	rs.Append();
@@ -84,65 +103,51 @@ TEST_F(DataSetTest, SetNull)
 	EXPECT_EQ(rs["char"].IsNull(), true);
 }
 
-
 TEST_F(DataSetTest, Sort)
 {
 	rs.Append();
-	rs["char"]='C'; // 1st field
-	rs["unsigned"]=700; // 5th field
-	rs["string"]="Hell0"; // 11th field
+	rs["char"] = 'C';
+	rs["unsigned"] = 700;
+	rs["string"] = "Hell0";
 	rs.Append();
-	rs["char"]='B';
-	rs["unsigned"]=1700;
-	rs["string"]="World";
+	rs["char"] = 'B';
+	rs["unsigned"] = 1700;
+	rs["string"] = "World";
 	rs.Append();
-	rs["char"]='F';
-	rs["unsigned"]=900;
-	rs["string"]="DataSet";
+	rs["char"] = 'F';
+	rs["unsigned"] = 900;
+	rs["string"] = "DataSet";
 	rs.Append();
-	rs["char"]='Z';
-	rs["unsigned"]=30;
-	rs["string"]="Sorting";
-	rs.Sort({1,-5,11});
-	EXPECT_EQ(rs[0]["char"].Get<char>(),'B');
-	
+	rs["char"] = 'Z';
+	rs["unsigned"] = 30;
+	rs["string"] = "Sorting";
+	rs.Sort({1, -5, 11});
+	EXPECT_EQ(rs[0]["char"].Get<char>(), 'B');
 }
 
-bool compare_record(const RecordSet::Record& lhs, const RecordSet::Record& rhs)
+TEST(DataSetUtil, SqlQuoteIdentifierAndLikeAndParseBool)
 {
-	const auto l=lhs["name"];
-	const auto r=rhs["name"];
-	if(l.IsNull() && r.IsNull())
-		return false;
-	else if(l.IsNull())
-		return true;
-	else if(r.IsNull())
-		return false;
-	return l.Get<String>() > r.Get<String>();
-	
-}
+	// Verify previously broken/unsorted/zero-width-space SQL keywords are properly quoted.
+	EXPECT_EQ(SqlQuoteIdentifier("select"), "\"select\"");
+	EXPECT_EQ(SqlQuoteIdentifier("value_of"), "\"value_of\"");
+	EXPECT_EQ(SqlQuoteIdentifier("values"), "\"values\"");
+	EXPECT_EQ(SqlQuoteIdentifier("array_max_cardinality"), "\"array_max_cardinality\"");
+	EXPECT_EQ(SqlQuoteIdentifier("user_defined_type_catalog"), "\"user_defined_type_catalog\"");
+	EXPECT_EQ(SqlQuoteIdentifier("character_length"), "\"character_length\"");
+	EXPECT_EQ(SqlQuoteIdentifier("column_name"), "\"column_name\"");
+	EXPECT_EQ(SqlQuoteIdentifier("normal_col"), "normal_col");
+	EXPECT_EQ(SqlQuoteIdentifier(nullptr), "\"\"");
 
-void Dump(RecordSet& rset)
-{
-	int n=0;
-	for(auto i=rset.Begin(); i!=rset.End(); ++i)
-	{
-		++n;
-		RecordSet::Record& r=*i;
-		if( !r["name"].IsNull())
-		{
-			
-			String s;
-			s << n << ':' << r["name"].Get<String>() << ","
-			 << r["score"].Get<int16>()<<","
-			 << r["sex"].Get<bit>()<<","
-			 << r["uid"].Get<int64>()<<","
-			 << r["address"].Get<String>()<<","
-			 << r["happy"].Get<bool>()<<","
-			 << r["birthday"].Get<Time>();
-			LOG(s);
-		}
-	}
+	EXPECT_EQ(sql_like(nullptr), "");
+	EXPECT_EQ(sql_like(""), "");
+	EXPECT_EQ(sql_like("100%_O'Brien\\x"), "100\\%\\_O''Brien\\\\x");
+
+	bool b = false;
+	EXPECT_TRUE(ParseBool("true ", b) && b);
+	EXPECT_TRUE(ParseBool("  false  ", b) && !b);
+	EXPECT_TRUE(ParseBool("YES ", b) && b);
+	EXPECT_TRUE(ParseBool("no ", b) && !b);
+	EXPECT_FALSE(ParseBool("truthy", b));
 }
 
 TEST(RecordSet, SortByNameAndEraseMultipleRows)
@@ -193,24 +198,37 @@ TEST(RecordSet, AllBitFields)
 	EXPECT_TRUE(r(2, 0).Get<bit>());
 }
 
-TEST(RecordSet, SqliteValuesSurviveFinalizeAndReserve)
+TEST(RecordSet, SqliteValuesSchemaAndChanges)
 {
 	lz::sqlite::Connection db(":memory:");
 	db.ExecSQL("CREATE TABLE items (id INTEGER, cost REAL, data BLOB, descr TEXT)");
-	db.ExecSQL("INSERT INTO items VALUES(5000000000, -4.125, X'0100FF', 'text'),(2, NULL, X'', NULL)");
-	RecordSet r = db.Open("SELECT * FROM items ORDER BY id DESC");
+
+	// 0-row query must still preserve declared column schema.
+	RecordSet empty = db.Open("SELECT * FROM items");
+	EXPECT_EQ(empty.RecordCount(), 0);
+	EXPECT_EQ(empty.GetFieldCount(), 4);
+	EXPECT_EQ(empty.GetRecordDef().GetFieldDef("id").GetFieldType(), FT_INT64);
+	EXPECT_EQ(empty.GetRecordDef().GetFieldDef("cost").GetFieldType(), FT_DOUBLE);
+
+	int inserted = db.ExecSQL(
+		"INSERT INTO items VALUES(1, NULL, NULL, NULL),(5000000000, -4.125, X'0100FF', 'text'),(2, NULL, X'', NULL)");
+	EXPECT_EQ(inserted, 3);
+
+	// Row 0 has NULL cost/data, yet declared types must preserve REAL/BLOB for row 1.
+	RecordSet r = db.Open("SELECT * FROM items ORDER BY id ASC");
 	r.Reserve(100);
-	ASSERT_EQ(r.RecordCount(), 2);
-	EXPECT_EQ(r(0,0).Get<int64>(), 5000000000LL);
-	EXPECT_DOUBLE_EQ(r(0,1).Get<double>(), -4.125);
-	Blob copy = r(0,2).Get<Blob>();
+	ASSERT_EQ(r.RecordCount(), 3);
+	EXPECT_TRUE(r(0, 1).IsNull());
+	EXPECT_EQ(r(2, 0).Get<int64>(), 5000000000LL);
+	EXPECT_DOUBLE_EQ(r(2, 1).Get<double>(), -4.125);
+	Blob copy = r(2, 2).Get<Blob>();
 	ASSERT_EQ(copy.Length(), 3u);
 	EXPECT_EQ(memcmp(copy.Bytes(), "\x01\x00\xff", 3), 0);
-	EXPECT_EQ(r(0,3).Get<String>(), "text");
-	EXPECT_TRUE(r(1,1).IsNull());
-	EXPECT_FALSE(r(1,2).IsNull());
-	EXPECT_EQ(r(1,2).Get<Blob>().Length(), 0u);
-	EXPECT_TRUE(r(1,3).IsNull());
+	EXPECT_EQ(r(2, 3).Get<String>(), "text");
+	EXPECT_TRUE(r(1, 1).IsNull());
+	EXPECT_FALSE(r(1, 2).IsNull());
+	EXPECT_EQ(r(1, 2).Get<Blob>().Length(), 0u);
+	EXPECT_TRUE(r(1, 3).IsNull());
 	EXPECT_THROW(db.Open("SELECT * FROM absent"), Upp::Exc);
 }
 

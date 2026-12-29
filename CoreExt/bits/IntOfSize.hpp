@@ -1,110 +1,67 @@
-namespace _detail{
-	template<unsigned>struct IntOfSize_;
+#pragma once
 
-	template<unsigned>struct UIntOfSize_;
+namespace _detail {
+	template <unsigned>
+	struct IntOfSize_;
 
-	template<>struct  IntOfSize_<1>
-	{
-		typedef   int8_t type;
-	};
+	template <unsigned>
+	struct UIntOfSize_;
 
-	template<>struct  IntOfSize_<2>
-	{
-		typedef  int16_t type;
-	};
+	template <> struct IntOfSize_<1>  { using type = std::int8_t; };
+	template <> struct IntOfSize_<2>  { using type = std::int16_t; };
+	template <> struct IntOfSize_<4>  { using type = std::int32_t; };
+	template <> struct IntOfSize_<8>  { using type = std::int64_t; };
 
-	template<>struct  IntOfSize_<4>
-	{
-		typedef  int32_t type;
-	};
+	template <> struct UIntOfSize_<1> { using type = std::uint8_t; };
+	template <> struct UIntOfSize_<2> { using type = std::uint16_t; };
+	template <> struct UIntOfSize_<4> { using type = std::uint32_t; };
+	template <> struct UIntOfSize_<8> { using type = std::uint64_t; };
 
-	template<>struct  IntOfSize_<8>
-	{
-		typedef  int64_t type;
-	};
-
-	template<>struct UIntOfSize_<1>
-	{
-		typedef  uint8_t type;
-	};
-
-	template<>struct UIntOfSize_<2>
-	{
-		typedef uint16_t type;
-	};
-
-	template<>struct UIntOfSize_<4>
-	{
-		typedef uint32_t type;
-	};
-
-	template<>struct UIntOfSize_<8>
-	{
-		typedef uint64_t type;
-	};
-}//eons _
-
-template <unsigned t>
-using IntOfSize = typename _detail::IntOfSize_<t>::type;
-
-template <unsigned t>
-using UIntOfSize = typename _detail::UIntOfSize_<t>::type;
-
-
-using ptrint = IntOfSize< sizeof(void*) >;
-using ptruint = UIntOfSize< sizeof(void*) >;
-using boolint = IntOfSize< sizeof(bool) >;
-
-// merge different integral types of the same size to one.
-// e.g. long and int may both be of 32 bits,
-// in some case we only care the actual size and signedness of
-// an integral type
-//
-namespace _detail{
 	template <typename T>
-	struct TrimIntegral{
-		typedef T type;
+	struct TrimIntegral {
+		using type = T;
 	};
 	template <>
-	struct TrimIntegral<bool>{
-		typedef bool type;
+	struct TrimIntegral<bool> {
+		using type = bool;
 	};
-	
 	template <std::signed_integral T>
-	struct TrimIntegral<T>{
-		typedef lz::IntOfSize<sizeof(T)> type;
+	struct TrimIntegral<T> {
+		using type = typename IntOfSize_<sizeof(T)>::type;
 	};
-
 	template <std::unsigned_integral T>
-	struct TrimIntegral<T>{
-		typedef lz::UIntOfSize<sizeof(T)> type;
+	struct TrimIntegral<T> {
+		using type = typename UIntOfSize_<sizeof(T)>::type;
 	};
 }
 
+template <unsigned N>
+using IntOfSize = typename _detail::IntOfSize_<N>::type;
+
+template <unsigned N>
+using UIntOfSize = typename _detail::UIntOfSize_<N>::type;
+
+using ptrint  = std::intptr_t;
+using ptruint = std::uintptr_t;
+
+// Collapse distinct integral types of identical size and signedness (e.g. long vs int/long long).
 template <typename T>
 using TrimIntegral = typename _detail::TrimIntegral<T>::type;
 
 template <class T>
-IntOfSize<sizeof(T)>& AsInt(T& a)
+inline ptrint PtrToInt(const T* p) noexcept
 {
-	return *reinterpret_cast<IntOfSize<sizeof(T)> *>(&a);
+	return reinterpret_cast<ptrint>(p);
 }
 
 template <class T>
-UIntOfSize<sizeof(T)>& AsUInt(T& a)
+inline ptruint PtrToUInt(const T* p) noexcept
 {
-	return *reinterpret_cast<UIntOfSize<sizeof(T)> *>(&a);
+	return reinterpret_cast<ptruint>(p);
 }
 
 template <class T>
-const IntOfSize<sizeof(T)> AsInt(const T& a)
+inline T* UIntToPtr(ptruint v) noexcept
 {
-	return *reinterpret_cast<const IntOfSize<sizeof(T)> *>(&a);
+	return reinterpret_cast<T*>(v);
 }
-
-template <class T>
-const UIntOfSize<sizeof(T)> AsUInt(const T& a)
-{
-	return *reinterpret_cast<const UIntOfSize<sizeof(T)> *>(&a);
-}
-

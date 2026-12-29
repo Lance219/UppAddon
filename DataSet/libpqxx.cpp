@@ -1,19 +1,10 @@
 //---------------------------------------------------------------------------
 #include <libpq-fe.h>
 #include <bit>
-extern "C" PGresult* PQexecParams(PGconn* conn, const char* command, int nParams,
-                                  const Oid* paramTypes, const char* const* paramValues,
-                                  const int* paramLengths, const int* paramFormats,
-                                  int resultFormat); //	typedef enum
+#include <cstring>
 
-// #include <libpq/libpq-fs.h>
-//  copy content of libpq-fs.h below
-/*
- *	Read/write mode flags for inversion (large object) calls
- */
-
-constexpr static int INV_WRITE= 0x00020000;
-constexpr static int INV_READ= 0x00040000;
+constexpr static int INV_WRITE = 0x00020000;
+constexpr static int INV_READ  = 0x00040000;
 
 #include "libpqxx.h"
 
@@ -41,12 +32,10 @@ static double numeric(const char* p, int len)
 }
 
 BEGIN_NAMESPACE_LZ
-inline namespace pg{
+namespace pg {
 
 Connection::Result Connection::Exec(const char* sql) const
 {
-	// A disconnected server may already have applied the command. Replaying
-	// it here could repeat a write or run it outside its transaction.
 	if(!_conn)
 		throw Exc("No PostgreSQL connection");
 	PGresult* result = PQexecParams(_conn, sql, 0, nullptr, nullptr, nullptr, nullptr, 1);
@@ -60,10 +49,51 @@ Connection::Result Connection::Exec(const char* sql) const
 	throw error;
 }
 
+Connection::Result Connection::ExecWithParams(const char* sql, const Vector<Value>& params) const
+{
+	if(!_conn)
+		throw Exc("No PostgreSQL connection");
+	const int n = params.GetCount();
+	Vector<String> storage;
+	Vector<const char*> values;
+	storage.Reserve(n);
+	values.SetCount(n, nullptr);
+	for(int i = 0; i < n; ++i) {
+		const Value& v = params[i];
+		if(Upp::IsNull(v)) {
+			values[i] = nullptr;
+			continue;
+		}
+		String& s = storage.Add();
+		if(v.Is<bool>())
+			s = static_cast<bool>(v) ? "true" : "false";
+		else if(v.Is<Date>())
+			s = FormatDate(Date(v), "YYYY-MM-DD");
+		else if(v.Is<Time>())
+			s = FormatTime(Time(v), "YYYY-MM-DD hh:mm:ss");
+		else
+			s = AsString(v);
+		values[i] = s.Begin();
+	}
+	PGresult* result = PQexecParams(
+		_conn, sql, n, nullptr, n > 0 ? values.Begin() : nullptr, nullptr, nullptr, 1);
+	if(!result)
+		throw Exc(PQerrorMessage(_conn));
+	const auto status = PQresultStatus(result);
+	if(status != PGRES_BAD_RESPONSE && status != PGRES_FATAL_ERROR)
+		return result;
+	Exc error(PQresultErrorMessage(result));
+	PQclear(result);
+	throw error;
+}
+
 bool Connection::TryOpen(const char* sql, RecordSet& r) const
 {
+	String savedName = r.GetName();
 	try {
 		r = Open(sql);
+		if(!savedName.IsEmpty())
+			r.SetName(savedName);
 	}
 	catch(Exc& e) {
 		RLOG(e);
@@ -147,13 +177,15 @@ SELECT * FROM pg_catalog.pg_class WHERE relkind = 'r' AND
     relname = 't_inventory_item' AND
     pg_catalog.pg_table_is_visible(oid)
 */
-bool Connection::TableExists(const char* tblename)
+bool Connection::TableExists(const char* tblname)
 {
+	if(!tblname)
+		return false;
 	String sql = String().Cat() << R"(
 		SELECT EXISTS (
 			SELECT FROM pg_tables
-			WHERE  schemaname = 'public'
-			AND tablename=)" << sql_quote(tblename)
+			WHERE schemaname = current_schema()
+			AND tablename = )" << sql_quote(tblname)
 	                            << ");";
 
 	return Open(sql)(0).Get<bit>();
@@ -167,18 +199,20 @@ RecordSet Connection::ListTables() const
 
 bool Connection::TableHasColumn(const char* tblname, const char* colname)
 {
+	if(!tblname || !colname)
+		return false;
 	String sql =
 		String().Cat()
-		<< "SELECT CAST(count(*) AS INTEGER) FROM information_schema.columns WHERE table_name="
-		<< sql_quote(tblname) << "AND column_name=" << sql_quote(colname);
+		<< "SELECT CAST(count(*) AS INTEGER) FROM information_schema.columns "
+		   "WHERE table_schema=current_schema() AND table_name="
+		<< sql_quote(tblname) << " AND column_name=" << sql_quote(colname);
 	return Open(sql)(0).Get<int32>() > 0;
 }
 
-#ifdef _DEBUG
 RecordSet Connection::Open(const char* sql) const
 {
 	Result r = Exec(sql);
-	ASSERT(PQresultStatus(r.GetRes()) == PGRES_TUPLES_OK); // note it works for empty tuples
+	ASSERT(PQresultStatus(r.GetRes()) == PGRES_TUPLES_OK);
 	return r;
 }
 
@@ -188,7 +222,20 @@ int Connection::ExecSQL(const char* sql)
 	ASSERT(PQresultStatus(r.GetRes()) == PGRES_COMMAND_OK);
 	return r.RowsAffected();
 }
-#endif
+
+RecordSet Connection::OpenParams(const char* sql, const Vector<Value>& params) const
+{
+	Result r = ExecWithParams(sql, params);
+	ASSERT(PQresultStatus(r.GetRes()) == PGRES_TUPLES_OK);
+	return r;
+}
+
+int Connection::ExecParams(const char* sql, const Vector<Value>& params)
+{
+	Result r = ExecWithParams(sql, params);
+	ASSERT(PQresultStatus(r.GetRes()) == PGRES_COMMAND_OK);
+	return r.RowsAffected();
+}
 
 // use related metadata to recreate the SQL the creates the tables in the current database
 //
@@ -532,10 +579,13 @@ int Connection::lo_read(int fd, char* buff, size_t len)
 
 int Connection::lo_size(int fd)
 {
-	int size;
-	lo_lseek(_conn, fd, 0, SEEK_END);
-	size = lo_tell(_conn, fd);
-	lo_lseek(_conn, fd, 0, SEEK_SET);
+	int cur = lo_tell(_conn, fd);
+	if(cur < 0)
+		return -1;
+	if(lo_lseek(_conn, fd, 0, SEEK_END) < 0)
+		return -1;
+	int size = lo_tell(_conn, fd);
+	lo_lseek(_conn, fd, cur, SEEK_SET);
 	return size;
 }
 
@@ -545,11 +595,21 @@ void Connection::SetClientEncoding(const char* encoding)
 		throw Exc("setClientEncoding failed!");
 }
 
+void Connection::Close() noexcept
+{
+	if(_cancel) {
+		PQfreeCancel(_cancel);
+		_cancel = nullptr;
+	}
+	if(_conn) {
+		PQfinish(_conn);
+		_conn = nullptr;
+	}
+}
+
 Connection::~Connection()
 {
-	PQfinish(_conn);
-	if(_cancel)
-		PQfreeCancel(_cancel);
+	Close();
 }
 
 void Connection::BeginTrans() { (void)Exec("BEGIN"); }
@@ -563,7 +623,11 @@ void Connection::RollBack() { (void)Exec("ROLLBACK"); }
 
 String Connection::EscapeLiteral(const char* str)
 {
-	char * p=PQescapeLiteral(_conn, str, size_t(-1));
+	if(!_conn || !str)
+		throw Exc("Invalid connection or literal");
+	char* p = PQescapeLiteral(_conn, str, std::strlen(str));
+	if(!p)
+		throw Exc(PQerrorMessage(_conn));
 	String s(p);
 	PQfreemem(p);
 	return s;
@@ -586,7 +650,7 @@ bool Connection::IsBusy() { return PQisBusy(_conn) == 1; }
 void Connection::Cancel()
 {
 	if(!_cancel) {
-		if((_cancel = PQgetCancel(_conn)) == NULL) {
+		if((_cancel = PQgetCancel(_conn)) == nullptr) {
 			return;
 		}
 	}

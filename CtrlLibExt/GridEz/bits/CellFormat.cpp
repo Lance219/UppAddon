@@ -1,11 +1,11 @@
 #include <CtrlLibExt/CtrlLibExt.h>
-//#include "../GridEz.h"
-//#include <cstring>
 
 BEGIN_NAMESPACE_LZ
 
 CellFormat::CellFormat()
 	: font(StdFont())
+	, paddingLeft(1), paddingRight(1), paddingTop(1), paddingBottom(1)
+	, marginLeft(0), marginRight(0), marginTop(0), marginBottom(0)
 	, bg(Null)
 	, fg(Null)
 	, bordercolor(Null)
@@ -36,50 +36,49 @@ CellFormat& CellFormat::DefaultCellFormat()
 	return f;
 }
 
-bool CellFormat::AllPropertiesSet()const
+bool CellFormat::AllPropertiesSet() const
 {
 	return !IsNull(bg) && !IsNull(fg) && !IsNull(bordercolor) &&
-		!IsNull(PaddingLeft()) && !IsNull(PaddingRight()) &&
-		!IsNull(PaddingTop()) && !IsNull(PaddingBottom()) &&
-		!IsNull(MarginLeft()) && !IsNull(MarginRight()) &&
-		!IsNull(MarginTop()) && !IsNull(MarginBottom()) &&
-		flags.borderLeft != BORDER_NULL &&
-		flags.borderRight != BORDER_NULL && flags.borderTop != BORDER_NULL &&
-		flags.borderBottom != BORDER_NULL && flags.halign != ALIGN_NULL &&
-		flags.valign != ALIGN_NULL && AllFontPropertiesSet();
-		
+	       paddingLeft != NULL_METRIC && paddingRight != NULL_METRIC &&
+	       paddingTop != NULL_METRIC && paddingBottom != NULL_METRIC &&
+	       marginLeft != NULL_METRIC && marginRight != NULL_METRIC &&
+	       marginTop != NULL_METRIC && marginBottom != NULL_METRIC &&
+	       flags.borderLeft != BORDER_NULL && flags.borderRight != BORDER_NULL &&
+	       flags.borderTop != BORDER_NULL && flags.borderBottom != BORDER_NULL &&
+	       flags.halign != ALIGN_NULL && flags.valign != ALIGN_NULL && AllFontPropertiesSet();
 }
 
-bool CellFormat::NoPropertiesSet()const
+bool CellFormat::NoPropertiesSet() const
 {
 	return IsNull(bg) && IsNull(fg) && IsNull(bordercolor) &&
-		*reinterpret_cast<const uint64*>(&paddingLeft) == std::numeric_limits<uint64>::max() &&
-			flags.AllPropertiesNull();
+	       paddingLeft == NULL_METRIC && paddingRight == NULL_METRIC &&
+	       paddingTop == NULL_METRIC && paddingBottom == NULL_METRIC &&
+	       marginLeft == NULL_METRIC && marginRight == NULL_METRIC &&
+	       marginTop == NULL_METRIC && marginBottom == NULL_METRIC &&
+	       flags.AllPropertiesNull();
 }
 
-bool CellFormat::operator == (const Self& rhs)const
+bool CellFormat::operator==(const Self& rhs) const
 {
 	return fg == rhs.fg && bg == rhs.bg && bordercolor == rhs.bordercolor &&
-//		paddingLeft==rhs.paddingLeft && paddingRight==rhs.paddingRight &&
-//		paddingTop == rhs.paddingTop && paddingBottom==rhs.paddingBottom &&
-//		marginLeft==rhs.marginLeft && marginRight==rhs.marginRight &&
-//		marginBottom==rhs.marginBottom && marginTop==rhs.marginTop &&
-// Note: the following compares paddings and margins. In order for it to work,
-//       each padding/margin must be 8-bit wide, properly aligned, and located
-//		 adjacently.
-		*(int64*)&paddingLeft == *(int64*)&rhs.paddingLeft &&
-		FaceName() == rhs.FaceName() && FontHeight() == rhs.FontHeight() &&
-		FontWidth() == rhs.FontWidth() && Bold() == rhs.Bold() &&
-		Italic() == rhs.Italic() && Underline() == rhs.Underline() &&
-		Strikeout() == rhs.Strikeout();
+	       paddingLeft == rhs.paddingLeft && paddingRight == rhs.paddingRight &&
+	       paddingTop == rhs.paddingTop && paddingBottom == rhs.paddingBottom &&
+	       marginLeft == rhs.marginLeft && marginRight == rhs.marginRight &&
+	       marginTop == rhs.marginTop && marginBottom == rhs.marginBottom &&
+	       flags == rhs.flags &&
+	       FaceName() == rhs.FaceName() && FontHeight() == rhs.FontHeight() &&
+	       FontWidth() == rhs.FontWidth() && Bold() == rhs.Bold() &&
+	       Italic() == rhs.Italic() && Underline() == rhs.Underline() &&
+	       Strikeout() == rhs.Strikeout();
 }
 
 void CellPainter::Paint()
 {
 	Rect r(cellrect);
-
-	r.left += MarginLeft(),		r.right  -= MarginRight(),
-	r.top  += MarginTop() ,		r.bottom -= MarginBottom();
+	r.left += MarginLeft();
+	r.right -= MarginRight();
+	r.top += MarginTop();
+	r.bottom -= MarginBottom();
 	if(r.left >= r.right || r.top >= r.bottom)
 		return;
 
@@ -96,8 +95,10 @@ void CellPainter::Paint()
 		}
 		r.left += button.right - cellrect.left;
 	}
-	r.left += PaddingLeft(),	r.right  -= PaddingRight(),
-	r.top  += PaddingTop() ,	r.bottom -= PaddingBottom();
+	r.left += PaddingLeft();
+	r.right -= PaddingRight();
+	r.top += PaddingTop();
+	r.bottom -= PaddingBottom();
 	if(r.IsEmpty()) {
 		if(ctrl)
 			ctrl->SetRect(0, 0, 0, 0);
@@ -106,41 +107,27 @@ void CellPainter::Paint()
 	}
 
 	if(ctrl != nullptr) {
-		//ctr.SetRect(di.cellrect-Point(1000,1000));
-		if(cellrect != visible_rect){
+		if(cellrect != visible_rect) {
 			CheckBox(*ctrl, r, visible_rect);
-		}else{
+		}
+		else {
 			if(IsBoxed(*ctrl))
 				Unbox(*ctrl);
 			ctrl->SetRect(r);
 		}
-//		if(cellrect != visible_rect)
-//		{
-//			CheckBox(*ctrl, cellrect, visible_rect);
-//		}else if(IsBoxed(*ctrl))
-//			Unbox(*ctrl);
-
-//		ctrl->SetRect(cellrect-cellrect.BottomRight());
-//		ctrl->DrawCtrl(w,cellrect.left,cellrect.top);
 	}
 	else if(!text.IsEmpty()) {
 		Size sz = Upp::GetSmartTextSize(text, Font(), r.GetWidth());
 		int x = r.left, y = r.top;
 		switch(HorzAlign()) {
-		case ALIGN_CENTER:
-			x += (r.Width() - sz.cx) / 2;
-			break;
-		case ALIGN_RIGHT:
-			x += r.Width() - sz.cx;
-			break;
+		case ALIGN_CENTER: x += (r.Width() - sz.cx) / 2; break;
+		case ALIGN_RIGHT:  x += r.Width() - sz.cx; break;
+		default: break;
 		}
 		switch(VertAlign()) {
-		case ALIGN_CENTER:
-			y += (r.Height() - sz.cy) / 2;
-			break;
-		case ALIGN_BOTTOM:
-			y += r.Height() - sz.cy;
-			break;
+		case ALIGN_CENTER: y += (r.Height() - sz.cy) / 2; break;
+		case ALIGN_BOTTOM: y += r.Height() - sz.cy; break;
+		default: break;
 		}
 		if(treecell)
 			w.IntersectClip(r);
@@ -152,140 +139,94 @@ void CellPainter::Paint()
 
 void CellPainter::DrawBorders()
 {
-	int delta, border;
-	delta = col == 0 ? 1 : 0;
-	switch(border = BorderLeft()) {
-	case BORDER_DOUBLE: // double
+	int delta = col == 0 ? 1 : 0;
+	int border = BorderLeft();
+	switch(border) {
+	case BORDER_DOUBLE:
 		w.DrawLine(cellrect.left + 2 + delta, cellrect.top, cellrect.left + 2 + delta,
 		           cellrect.bottom, 1, BorderColor());
 		[[fallthrough]];
 	case BORDER_SINGLE:
-	case BORDER_THICK: // single
+	case BORDER_THICK:
 		w.DrawLine(cellrect.left + delta, cellrect.top, cellrect.left + delta, cellrect.bottom,
 		           border == BORDER_THICK ? 2 : 1, BorderColor());
 		break;
 	}
-	delta = row == 0 ? 1 : 0;
 	switch(border = BorderTop()) {
-
-	case BORDER_DOUBLE: // double
+	case BORDER_DOUBLE:
 		w.DrawLine(cellrect.left, cellrect.top + 2, cellrect.right, cellrect.top + 2, 1,
 		           BorderColor());
 		[[fallthrough]];
 	case BORDER_SINGLE:
-	case BORDER_THICK: // single
+	case BORDER_THICK:
 		w.DrawLine(cellrect.left, cellrect.top, cellrect.right, cellrect.top,
 		           border == BORDER_THICK ? 2 : 1, BorderColor());
 		break;
 	}
-	// delta=col==?1:0;
-	delta = -1; //???
+	delta = -1;
 	switch(border = BorderRight()) {
-	case BORDER_DOUBLE: // 4
+	case BORDER_DOUBLE:
 		w.DrawLine(cellrect.right - 2 + delta, cellrect.top, cellrect.right - 2 + delta,
 		           cellrect.bottom, 1, BorderColor());
 		[[fallthrough]];
 	case BORDER_SINGLE:
-	case BORDER_THICK: // single
+	case BORDER_THICK:
 		w.DrawLine(cellrect.right + delta, cellrect.top, cellrect.right + delta,
 		           cellrect.bottom, border == BORDER_THICK ? 2 : 1, BorderColor());
 		break;
 	}
-	// delta=row==0?1:0;
 	switch(border = BorderBottom()) {
-
-	case BORDER_DOUBLE: // double
-
+	case BORDER_DOUBLE:
 		w.DrawLine(cellrect.left, cellrect.bottom - 2 + delta, cellrect.right,
 		           cellrect.bottom - 2 + delta, 1, BorderColor());
 		[[fallthrough]];
 	case BORDER_SINGLE:
-	case BORDER_THICK: // single
+	case BORDER_THICK:
 		w.DrawLine(cellrect.left, cellrect.bottom + delta, cellrect.right,
 		           cellrect.bottom + delta, border == BORDER_THICK ? 2 : 1, BorderColor());
 		break;
 	}
 }
 
-#define CELL_FORMAT_COMPOSE(prop_name, r, c, g)                                                \
-	prop_name(!IsNull(r.prop_name())   ? r.prop_name()                                                  \
-	 : !IsNull(c.prop_name()) ? c.prop_name()                                                  \
-	                          : g.prop_name())
-#define CELL_FORMAT_FLAGGED_COMPOSE(flag, prop_name, r, c, g)\
-	prop_name(r.flag ? r.prop_name() : c.flag ? c.prop_name() : g.prop_name())
-
 void CellFormat::Compose(const CellFormat& row, const CellFormat& col, const CellFormat& grid)
 {
-	CELL_FORMAT_COMPOSE(Ink, row, col, grid);
-	CELL_FORMAT_COMPOSE(Paper, row, col, grid);
-	CELL_FORMAT_COMPOSE(BorderColor, row, col, grid);
-	CELL_FORMAT_COMPOSE(Bold, row, col, grid);
+	auto pickVal = [](auto rv, auto cv, auto gv) {
+		return !IsNull(rv) ? rv : (!IsNull(cv) ? cv : gv);
+	};
+	auto pickBorder = [](int rb, int cb, int gb) {
+		return rb != BORDER_NULL ? rb : (cb != BORDER_NULL ? cb : gb);
+	};
+	auto pickAlign = [](int ra, int ca, int ga) {
+		return ra != ALIGN_NULL ? ra : (ca != ALIGN_NULL ? ca : ga);
+	};
 
-	int b = row.BorderLeft();
-	if(b == BORDER_NULL) {
-		b = col.BorderLeft();
-		if(b == BORDER_NULL)
-			b = grid.BorderLeft();
-	}
-	BorderLeft(b);
+	Ink(pickVal(row.Ink(), col.Ink(), grid.Ink()));
+	Paper(pickVal(row.Paper(), col.Paper(), grid.Paper()));
+	BorderColor(pickVal(row.BorderColor(), col.BorderColor(), grid.BorderColor()));
 
-	b = row.BorderRight();
-	if(b == BORDER_NULL) {
-		b = col.BorderRight();
-		if(b == BORDER_NULL)
-			b = grid.BorderRight();
-	}
-	BorderRight(b);
+	BorderLeft(pickBorder(row.BorderLeft(), col.BorderLeft(), grid.BorderLeft()));
+	BorderRight(pickBorder(row.BorderRight(), col.BorderRight(), grid.BorderRight()));
+	BorderTop(pickBorder(row.BorderTop(), col.BorderTop(), grid.BorderTop()));
+	BorderBottom(pickBorder(row.BorderBottom(), col.BorderBottom(), grid.BorderBottom()));
+	HorzAlign(pickAlign(row.HorzAlign(), col.HorzAlign(), grid.HorzAlign()));
+	VertAlign(pickAlign(row.VertAlign(), col.VertAlign(), grid.VertAlign()));
 
-	b = row.BorderTop();
-	if(b == BORDER_NULL) {
-		b = col.BorderTop();
-		if(b == BORDER_NULL)
-			b = grid.BorderTop();
-	}
-	BorderTop(b);
+	PaddingLeft(pickVal(row.PaddingLeft(), col.PaddingLeft(), grid.PaddingLeft()));
+	PaddingRight(pickVal(row.PaddingRight(), col.PaddingRight(), grid.PaddingRight()));
+	PaddingTop(pickVal(row.PaddingTop(), col.PaddingTop(), grid.PaddingTop()));
+	PaddingBottom(pickVal(row.PaddingBottom(), col.PaddingBottom(), grid.PaddingBottom()));
+	MarginLeft(pickVal(row.MarginLeft(), col.MarginLeft(), grid.MarginLeft()));
+	MarginRight(pickVal(row.MarginRight(), col.MarginRight(), grid.MarginRight()));
+	MarginTop(pickVal(row.MarginTop(), col.MarginTop(), grid.MarginTop()));
+	MarginBottom(pickVal(row.MarginBottom(), col.MarginBottom(), grid.MarginBottom()));
 
-	b = row.BorderBottom();
-	if(b == BORDER_NULL) {
-		b = col.BorderBottom();
-		if(b == BORDER_NULL)
-			b = grid.BorderBottom();
-	}
-	BorderBottom(b);
-
-	b = row.HorzAlign();
-	if(b == ALIGN_NULL) {
-		b = col.HorzAlign();
-		if(b == ALIGN_NULL)
-			b = grid.HorzAlign();
-	}
-	HorzAlign(b);
-
-	b = row.VertAlign();
-	if(b == ALIGN_NULL) {
-		b = col.VertAlign();
-		if(b == ALIGN_NULL)
-			b = grid.VertAlign();
-	}
-	VertAlign(b);
-	CELL_FORMAT_COMPOSE(PaddingLeft, row, col, grid);
-	CELL_FORMAT_COMPOSE(PaddingRight, row, col, grid);
-	CELL_FORMAT_COMPOSE(PaddingTop, row, col, grid);
-	CELL_FORMAT_COMPOSE(PaddingBottom, row, col, grid);
-	CELL_FORMAT_COMPOSE(MarginLeft, row, col, grid);
-	CELL_FORMAT_COMPOSE(MarginRight, row, col, grid);
-	CELL_FORMAT_COMPOSE(MarginTop, row, col, grid);
-	CELL_FORMAT_COMPOSE(MarginBottom, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.faceNotNull, FaceName, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.boldNotNull, Bold, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.heightNotNull, FontHeight, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.widthNotNull, FontWidth, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.underlineNotNull, Underline, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.italicNotNull, Italic, row, col, grid);
-	CELL_FORMAT_FLAGGED_COMPOSE(flags.strikeoutNotNull, Strikeout, row, col, grid);
+	FaceName(row.flags.faceNotNull ? row.FaceName() : col.flags.faceNotNull ? col.FaceName() : grid.FaceName());
+	Bold(row.flags.boldNotNull ? row.Bold() : col.flags.boldNotNull ? col.Bold() : grid.Bold());
+	FontHeight(row.flags.heightNotNull ? row.FontHeight() : col.flags.heightNotNull ? col.FontHeight() : grid.FontHeight());
+	FontWidth(row.flags.widthNotNull ? row.FontWidth() : col.flags.widthNotNull ? col.FontWidth() : grid.FontWidth());
+	Underline(row.flags.underlineNotNull ? row.Underline() : col.flags.underlineNotNull ? col.Underline() : grid.Underline());
+	Italic(row.flags.italicNotNull ? row.Italic() : col.flags.italicNotNull ? col.Italic() : grid.Italic());
+	Strikeout(row.flags.strikeoutNotNull ? row.Strikeout() : col.flags.strikeoutNotNull ? col.Strikeout() : grid.Strikeout());
 }
-#undef CELL_FORMAT_FLAGGED_COMPOSE
-#undef CELL_FORMAT_COMPOSE
-
 
 END_NAMESPACE

@@ -1,17 +1,13 @@
-#ifndef _DataSet_DataSet_h_
-#define _DataSet_DataSet_h_
+#pragma once
 
+#include <cstdio>
+#include <cstring>
 #include <stdexcept>
-#include <stdio.h>
 #include <CoreExt/CoreExt.h>
 
-#ifdef _WIN32
-#include <string.h>
-#else // assuming POSIX or BSD compliant system
+#ifndef _WIN32
 #include <strings.h>
-#define _stricmp strcasecmp
 #endif
-
 
 // X11 can load FreeType before this header in U++ BLITZ builds.
 // Keep its integer macros out of the field type declarations.
@@ -21,52 +17,48 @@
 #undef FT_UINT64
 
 BEGIN_NAMESPACE_LZ
+
+inline int StrICmp(const char* a, const char* b) noexcept
+{
+#ifdef _WIN32
+	return _stricmp(a, b);
+#else
+	return strcasecmp(a, b);
+#endif
+}
+
 #include "bits/Util.h"
 #include "bits/FieldDef.h"
 #include "bits/RecordDef.h"
 #include "bits/RecordSet.h"
-// #include "bits/RecordSetNField.hpp"
 
 // DataSet is an array of RecordSets.
-
 class DataSet {
-	typedef DataSet Self;
+	using Self = DataSet;
 
 public:
 	DataSet() = default;
-
 	DataSet(DataSet&& ds) = default;
-	//		{
-	//			*this = std::move ( ds );
-	//		}
-
 	DataSet(const Self& rhs) = delete;
 	Self& operator=(const Self& rhs) = delete;
-
 	Self& operator=(DataSet&& rhs) = default;
 
-	// return index of the named recordset in the
-	//      current DataSet. size_t(-1) if not exists.
-	// this also rely on the underlying container's supporting
-	// array-like random access. May change in the future!!
+	// Return index of the named recordset in the current DataSet, or -1 if absent.
 	int IndexOf(const char* RecordSetName) const;
 
-	//		template <class Self>
-	//		auto&& operator[] (this Self&& self, int index )
-	//		{
-	//			return self.recordSets[index];
-	//		}
-
-	RecordSet& operator[](int index) {
+	RecordSet& operator[](int index)
+	{
 		if(index < 0 || index >= recordSets.GetCount())
 			throw std::out_of_range("Record set not found");
 		return recordSets[index];
 	}
 
-	const RecordSet& operator[](int index) const { return const_cast<DataSet&>(*this)[index]; }
+	const RecordSet& operator[](int index) const
+	{
+		return const_cast<DataSet&>(*this)[index];
+	}
 
 	RecordSet& operator[](const char* name) { return (*this)[IndexOf(name)]; }
-
 	const RecordSet& operator[](const char* name) const { return (*this)[IndexOf(name)]; }
 
 	unsigned GetCount() const { return recordSets.GetCount(); }
@@ -75,25 +67,18 @@ public:
 
 	RecordSet& Add(const char* recordset_name)
 	{
-		// allow multiple RecordSet with the same name?
-		// yes for now
-		RecordSet* rs = new RecordSet();
-		rs->SetName(recordset_name);
-		recordSets.Add(rs);
-		return *rs;
+		RecordSet& rs = recordSets.Create();
+		rs.SetName(recordset_name);
+		return rs;
 	}
 
 	RecordSet& Add(RecordSet&& rset, const char* name = nullptr)
 	{
-		RecordSet* rs = new RecordSet();
-		(*rs) = std::move(rset);
-
+		RecordSet& rs = recordSets.Create();
+		rs = std::move(rset);
 		if(name)
-			rs->SetName(name);
-
-		recordSets.Add(rs);
-
-		return *rs;
+			rs.SetName(name);
+		return rs;
 	}
 
 	bool Remove(int index)
@@ -124,5 +109,3 @@ END_NAMESPACE
 
 #pragma pop_macro("FT_UINT64")
 #pragma pop_macro("FT_INT64")
-
-#endif

@@ -1,58 +1,49 @@
-//---------------------------------------------------------------------------
+#pragma once
 
-#ifndef libpqxxH
-#define libpqxxH
 #include <stdexcept>
-//---------------------------------------------------------------------------
 #include <Core/Core.h>
 #include <DataSet/DataSet.h>
 
-// using namespace Upp;
-
 extern "C" {
-
 typedef struct pg_result PGresult;
 typedef struct pg_conn PGconn;
 typedef struct pg_cancel PGcancel;
 typedef unsigned int Oid;
-
-struct PGconnection;
 }
 
 BEGIN_NAMESPACE_LZ
-inline namespace pg{
+namespace pg {
 
-/*  wraps PGconn
- *
- */
+/* Wraps PGconn */
 class Connection {
 private:
-	/* Wraps PGresult
-	 *
-	 */
+	/* Wraps PGresult */
 	class Result {
 		friend class Connection;
 
 	public:
-		Result(PGresult* r = NULL)
+		Result(PGresult* r = nullptr)
 			: _res(r)
 		{
 		}
 		~Result() { Clear(); }
-		Result(Result&& rhs)
+		Result(Result&& rhs) noexcept
+			: _res(rhs._res)
 		{
-			_res = rhs._res;
 			rhs._res = nullptr;
 		}
 
-		Result& operator=(Result&& rhs)
+		Result& operator=(Result&& rhs) noexcept
 		{
-			Clear();
-			Upp::Swap(_res, rhs._res);
+			if(this != &rhs) {
+				Clear();
+				Upp::Swap(_res, rhs._res);
+			}
 			return *this;
 		}
 
-		Result(const Result& rhs) = delete;
+		Result(const Result&) = delete;
+		Result& operator=(const Result&) = delete;
 
 		void Clear();
 		int Status();
@@ -66,16 +57,13 @@ private:
 		int M() const { return RecordCount(); }
 		char* GetValue(int row, int col) const;
 		char* operator()(int row, int col) const { return GetValue(row, col); }
-
 		char* operator()(int row, const char* fldName) const { return GetValue(row, fldName); }
 
 		char* GetValue(int row, const char* fieldName) const
 		{
 			int col = FieldNumber(fieldName);
-
 			if(col == -1)
 				throw Upp::Exc("Specified field name not found");
-
 			return GetValue(row, col);
 		}
 
@@ -83,11 +71,9 @@ private:
 
 		bool IsNull(int row, const char* fieldName) const
 		{
-			int col = const_cast<Result*>(this)->FieldIndex(fieldName);
-
+			int col = FieldIndex(fieldName);
 			if(col == -1)
 				throw Upp::Exc("field name not present");
-
 			return IsNull(row, col);
 		}
 
@@ -98,31 +84,21 @@ private:
 			_res = res;
 		}
 
-		// convert to RecordSet;
 		operator RecordSet() const;
-		// operator RecordSet(){ return RecordSet(const_cast<Result&>(*this));}
-
 		void AssignTo(RecordSet& rs) const;
 
 		PGresult* GetRes() { return _res; }
-
 		const PGresult* GetRes() const { return _res; }
 
-	private:
-		PGresult* _res;
-		String errMsg;
+		PGresult* _res = nullptr;
 	};
 
 public:
-	Connection()
-		: _conn(nullptr)
-		, _cancel(nullptr)
-	{
-	}
-
+	Connection() = default;
 	Connection(const Connection&) = delete;
+	Connection& operator=(const Connection&) = delete;
 
-	Connection(Connection&& con)
+	Connection(Connection&& con) noexcept
 		: _conn(con._conn)
 		, _cancel(con._cancel)
 	{
@@ -130,54 +106,38 @@ public:
 		con._cancel = nullptr;
 	}
 
-	Connection(const char* conn_str);
+	explicit Connection(const char* conn_str);
 
-	Connection& operator=(Connection&& con)
+	Connection& operator=(Connection&& con) noexcept
 	{
 		if(this != &con) {
-			this->~Connection();
-			new (this) Connection(std::move(con));
+			Close();
+			_conn = con._conn;
+			_cancel = con._cancel;
+			con._conn = nullptr;
+			con._cancel = nullptr;
 		}
 		return *this;
 	}
 
-	RecordSet Open(const char* sql) const
-#ifdef _DEBUG
-		;
-#else
-	{
-		return Exec(sql);
-	}
-#endif
+	RecordSet Open(const char* sql) const;
+	int ExecSQL(const char* sql);
 
-	int ExecSQL(const char* sql)
-#ifdef _DEBUG
-		;
-#else
-	{
-		return Exec(sql).RowsAffected();
-	}
-#endif
+	// Parameterized query execution via PQexecParams (null Value entries bind as SQL NULL).
+	RecordSet OpenParams(const char* sql, const Vector<Value>& params) const;
+	int ExecParams(const char* sql, const Vector<Value>& params);
 
 	bool TryOpen(const char* sql, RecordSet& r) const;
 	bool TryExecSQL(const char* sql, int& rowsAffected);
 
 	const char* ErrorMessage() const;
 
-	// if return'ed value == InvalidOid,
-	// the action failed.
-	//
 	Oid lo_import(const char* filename);
-
 	Oid lo_upload_file(const char* fn);
-
 	void lo_export(Oid oidBlob, const char* filename);
-
 	int lo_open(Oid oidBlob);
-
 	int lo_close(int fd);
 	int lo_read(int fd, char* buff, size_t len);
-
 	int lo_size(int fd);
 
 	void SetClientEncoding(const char* encoding);
@@ -194,37 +154,31 @@ public:
 	const char* Password() const;
 	const char* Host() const;
 	const char* Port() const;
-	// asynchronous processing
+
 	bool SendQuery(const char* command);
 	Result GetResult();
-
 	bool ConsumeInput();
 	bool IsBusy();
-
 	void Cancel();
-	// void ExecuteAsyn(const char * cmd,
 
 	bool Save(RecordSet& rs, const char* tbl, int pkey_index = 0);
 	RecordSet RecordSetFromTable(const char* tbl);
 
-	bool Save(DataSet& ds);
-
-	bool TableExists(const char* tblename);
+	bool TableExists(const char* tblname);
 	bool TableHasColumn(const char* tblname, const char* colname);
 	RecordSet ListTables() const;
 	Upp::String ExportTableDefs();
 	Upp::String ExportTableDef(Upp::String tble);
 
 private:
-	PGconn* _conn;
-	PGcancel* _cancel;
+	PGconn* _conn = nullptr;
+	PGcancel* _cancel = nullptr;
 
-	// public:
+	void Close() noexcept;
 	Result Exec(const char* sql) const;
+	Result ExecWithParams(const char* sql, const Vector<Value>& params) const;
 	void Exec(const char* sql, Result& r) const { r = Exec(sql); }
 };
 
 }
 END_NAMESPACE
-
-#endif

@@ -1,8 +1,9 @@
-description "dynamic structure, can be used to store SQL query result.\377";
+description "Dynamic structure for storing SQL query results.\377";
 
 uses
 	Core,
-	CoreExt;
+	CoreExt,
+	plugin/sqlite3;
 
 library(WIN32) libpq.lib;
 
@@ -26,6 +27,4 @@ file
 	sqlite.h,
 	sqlite.cpp,
 	libpqxx.h,
-	libpqxx.cpp,
-	sqlite\sqlite3.c;
-
+	libpqxx.cpp;

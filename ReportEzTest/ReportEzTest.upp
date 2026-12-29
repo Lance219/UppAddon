@@ -1,0 +1,13 @@
+description "Unit tests for ReportEz reporting, formula, and template engine\377";
+
+uses
+	ReportEz,
+	plugin/gtest;
+
+file
+	main.cpp,
+	ReportEzTest.cpp;
+
+mainconfig
+	"" = "GUI",
+	"" = "";

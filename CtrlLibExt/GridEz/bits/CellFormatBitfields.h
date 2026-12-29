@@ -1,78 +1,56 @@
-union Flags{
-	int32 dummy;
-	struct{
-		byte	borderLeft  :3;
-		byte	borderRight :3;
-		byte	borderTop   :3;
-		byte	borderBottom:3;
-		byte	halign      :2;
-		byte	valign      :2; //16th bit
-	
-		bool	faceNotNull     :1;
-		bool	boldNotNull     :1;
-		bool	heightNotNull   :1;
-		bool	widthNotNull    :1;
-		bool	underlineNotNull:1;
-		bool	italicNotNull   :1;
-		bool	strikeoutNotNull:1; //23rd bit
-	};
-	
-	constexpr Flags() : dummy(0){ static_assert(sizeof(*this)==sizeof(dummy)); }
-	
-	
-	static constexpr int32 FontMask()
-	{
-		Flags f;
-		f.faceNotNull = true;
-		f.boldNotNull = true;
-		f.heightNotNull = true;
-		f.widthNotNull = true;
-		f.underlineNotNull = true;
-		f.italicNotNull = true;
-		f.strikeoutNotNull = true;
-		return f.dummy;
-	}
-	
-	static constexpr int32 AllNullFlag()
-	{
-		Flags f;
-		f.borderTop = BORDER_NULL;
-		f.borderBottom = BORDER_NULL;
-		f.borderLeft = BORDER_NULL;
-		f.borderRight = BORDER_NULL;
-		f.halign = ALIGN_NULL;
-		f.valign = ALIGN_NULL;
-		return f.dummy;
-	}
-	
+// Included inside class CellFormat
+struct Flags {
+	byte borderLeft   : 3 = BORDER_NULL;
+	byte borderRight  : 3 = BORDER_NULL;
+	byte borderTop    : 3 = BORDER_NULL;
+	byte borderBottom : 3 = BORDER_NULL;
+	byte halign       : 2 = ALIGN_NULL;
+	byte valign       : 2 = ALIGN_NULL;
+
+	bool faceNotNull      : 1 = false;
+	bool boldNotNull      : 1 = false;
+	bool heightNotNull    : 1 = false;
+	bool widthNotNull     : 1 = false;
+	bool underlineNotNull : 1 = false;
+	bool italicNotNull    : 1 = false;
+	bool strikeoutNotNull : 1 = false;
+
+	constexpr Flags() = default;
+	constexpr bool operator==(const Flags&) const = default;
+
 	void Border(int border)
 	{
-		borderLeft = borderRight = borderTop = borderBottom = border;
+		borderLeft = borderRight = borderTop = borderBottom = static_cast<byte>(border);
 	}
-	
+
 	void SetAllFontProperties()
 	{
-		dummy |= FontMask();
+		faceNotNull = boldNotNull = heightNotNull = widthNotNull = true;
+		underlineNotNull = italicNotNull = strikeoutNotNull = true;
 	}
 
 	void ClearAllFontProperties()
 	{
-		dummy &= ~FontMask();
+		faceNotNull = boldNotNull = heightNotNull = widthNotNull = false;
+		underlineNotNull = italicNotNull = strikeoutNotNull = false;
 	}
-	
-	bool AllFontPropertiesSet()const
+
+	bool AllFontPropertiesSet() const
 	{
-		return ( dummy & FontMask() ) == FontMask();
+		return faceNotNull && boldNotNull && heightNotNull && widthNotNull &&
+		       underlineNotNull && italicNotNull && strikeoutNotNull;
 	}
-	
-	bool NoFontPropertiesSet()const
+
+	bool NoFontPropertiesSet() const
 	{
-		return ( dummy & ~FontMask() ) == 0;
+		return !faceNotNull && !boldNotNull && !heightNotNull && !widthNotNull &&
+		       !underlineNotNull && !italicNotNull && !strikeoutNotNull;
 	}
-	
-	bool AllPropertiesNull()const
+
+	bool AllPropertiesNull() const
 	{
-		return dummy == AllNullFlag();
+		return borderLeft == BORDER_NULL && borderRight == BORDER_NULL &&
+		       borderTop == BORDER_NULL && borderBottom == BORDER_NULL &&
+		       halign == ALIGN_NULL && valign == ALIGN_NULL && NoFontPropertiesSet();
 	}
 };
-

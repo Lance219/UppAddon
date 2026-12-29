@@ -1,19 +1,11 @@
-description "Some common utility that  may of common interest\377";
+description "Common Core utilities for UppAddon and AcctEz\377";
 
 uses
-	Core,
-	debug;
+	Core;
 
 file
 	CoreExt.h,
-	bits/relocatable.hpp,
-	bits/vcore.hpp,
-	bits/vector.hpp,
-	bits/bit.cpp,
-	bits/bit.h,
 	bits/IntOfSize.hpp,
-	bits/basic_string_relocate.hpp,
 	bits/using_upp_names.h,
 	src.tpp,
 	srcimp.tpp;
-

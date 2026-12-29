@@ -360,6 +360,57 @@ TEST(GridEzTest, AddColumn)
 	}
 }
 
+TEST(GridEzTest, FitColumnsMatchesAvailableWidth)
+{
+	using namespace lz;
+
+	GridEz g;
+	g.FitColumns().AutoHideSb(false);
+	g.AddColumn(110).ScaleWeight(1);
+	g.AddColumn(240).ScaleWeight(24);
+	g.AddColumn(68).HorzAlign(ALIGN_CENTER).ScaleWeight(6);
+	for(int i = 0; i < 6; ++i) {
+		g.AddColumn(140).HorzAlign(ALIGN_RIGHT).ScaleWeight(16);
+		g.AddColumn(130).HorzAlign(ALIGN_RIGHT).ScaleWeight(14);
+	}
+	g.AddRow();
+
+	// Shrinking across 15 weighted columns must not overflow GetSize().cx.
+	g.SetRect(0, 0, 1100, 300);
+	EXPECT_EQ(g.GetTotalCx(), g.GetSize().cx);
+
+	// Expanding must also match GetSize().cx without leaving a gap.
+	g.SetRect(0, 0, 2500, 300);
+	EXPECT_EQ(g.GetTotalCx(), g.GetSize().cx);
+}
+
+TEST(GridEzTest, ResizeColShrinkPastZeroClampsCleanly)
+{
+	using namespace lz;
+
+	GridEz g;
+	g.FitColumns().AutoHideSb(false);
+	g.AddColumn(100).ScaleWeight(1);
+	g.AddColumn(100).ScaleWeight(1);
+	g.AddColumn(100).ScaleWeight(1);
+	g.AddRow("A", "B", "C");
+	g.SetRect(0, 0, 300, 100);
+	g.GetTotalCx();
+
+	// Initialize drag state via CursorImage + LeftDown on the right edge of column 0,
+	// then call ResizeCol directly (SetCapture is a no-op without a mapped X11 window).
+	int edge = g.GetColWidth(0) - 1;
+	g.CursorImage(Point(edge, 10), 0);
+	g.LeftDown(Point(edge, 10), 0);
+	g.ResizeCol(0, -120);
+	g.LeftUp(Point(edge - 120, 10), 0);
+
+	// Column 0 must clamp to 0 instead of wrapping to DEFAULT_COL_WIDTH (0xffff -> defaultcolwidth).
+	EXPECT_EQ(g.GetColFullWidth(0), 0);
+	EXPECT_EQ(g.GetColWidth(0), 0);
+	EXPECT_EQ(g.GetColFullWidth(1) + g.GetColFullWidth(2), 300);
+}
+
 //TEST(GridEzTest, FullPictureToGrid)
 //{
 //	using namespace lz;
