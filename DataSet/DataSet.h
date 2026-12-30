@@ -31,6 +31,9 @@ inline int StrICmp(const char* a, const char* b) noexcept
 #include "bits/FieldDef.h"
 #include "bits/RecordDef.h"
 #include "bits/RecordSet.h"
+#include "bits/RecordIndex.h"
+#include "bits/RecordView.h"
+#include "bits/TableCache.h"
 
 // DataSet is an array of RecordSets.
 class DataSet {

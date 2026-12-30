@@ -252,3 +252,148 @@ TEST(RecordSet, IteratorIndexAndLongSort)
 		EXPECT_EQ(r(i, 1).Get<String>(), Upp::AsString(i));
 	}
 }
+
+TEST(RecordSet, ChunkedPointerStabilityAndCrossChunkErase)
+{
+	RecordSet r;
+	r.AddField<int>("id").AddField<String>("name").PhysicalLayout();
+	r.Append();
+	r(0).Set(0);
+	r(1).Set("first");
+	const char* row0Ptr = r.GetRowBase(0);
+
+	// Append past multiple 256-row chunks; existing row pointer must never move.
+	for(int i = 1; i < 600; ++i) {
+		r.Append();
+		r(0).Set(i);
+		r(1).Set(Upp::String("item_") << i);
+	}
+	EXPECT_EQ(r.GetRowBase(0), row0Ptr);
+	EXPECT_GE(r.GetChunkCount(), 3);
+	EXPECT_EQ(r(0, 1).Get<String>(), "first");
+	EXPECT_EQ(r(255, 0).Get<int>(), 255);
+	EXPECT_EQ(r(256, 0).Get<int>(), 256);
+	EXPECT_EQ(r(599, 1).Get<String>(), "item_599");
+
+	// Erase across chunk boundary (rows 250..260 inclusive = 11 rows).
+	r.Erase(250, 260);
+	ASSERT_EQ(r.RecordCount(), 589);
+	EXPECT_EQ(r(249, 0).Get<int>(), 249);
+	EXPECT_EQ(r(250, 0).Get<int>(), 261);
+	EXPECT_EQ(r(588, 0).Get<int>(), 599);
+}
+
+TEST(RecordIndexAndView, LookupAndNonDestructiveSortFilter)
+{
+	RecordSet r;
+	r.AddField<int>("id").AddField<String>("group").AddField<String>("name").PhysicalLayout();
+	struct Item { int id; const char* grp; const char* name; };
+	Item items[] = {
+		{10, "B", "Widget"},
+		{20, "A", "Bolt"},
+		{30, "A", "Nut"},
+		{40, "B", "Washer"},
+	};
+	for(const auto& it : items) {
+		r.Append();
+		r(0).Set(it.id);
+		r(1).Set(it.grp);
+		r(2).Set(it.name);
+	}
+
+	RecordIndex idx(r, "id");
+	EXPECT_EQ(idx.GetCount(), 4);
+	EXPECT_EQ(idx.Find(30), 2);
+	EXPECT_TRUE(idx.Contains(10));
+	EXPECT_FALSE(idx.Contains(999));
+
+	RecordView view(r);
+	view.Sort("group, -id");
+	ASSERT_EQ(view.GetCount(), 4);
+	EXPECT_EQ(view[0][0].Get<int>(), 30);
+	EXPECT_EQ(view[1][0].Get<int>(), 20);
+	EXPECT_EQ(view[2][0].Get<int>(), 40);
+	EXPECT_EQ(view[3][0].Get<int>(), 10);
+
+	// Underlying RecordSet order must remain untouched.
+	EXPECT_EQ(r(0, 0).Get<int>(), 10);
+	EXPECT_EQ(r(1, 0).Get<int>(), 20);
+
+	// Simulate PopEz prefix/substring filtering.
+	view.Filter([](const RecordSet::Record& rec) {
+		return rec[2].Get<String>().Find("W") >= 0;
+	});
+	ASSERT_EQ(view.GetCount(), 2);
+	EXPECT_EQ(view[0][2].Get<String>(), "Washer");
+	EXPECT_EQ(view[1][2].Get<String>(), "Widget");
+
+	view.ResetAndFilter([](const RecordSet::Record& rec) {
+		return rec[1].Get<String>() == "A";
+	});
+	EXPECT_EQ(view.GetCount(), 2);
+}
+
+TEST(TableCache, SlotReuseDeltaSyncAndInvalidateRefresh)
+{
+	RecordDef def;
+	def.Add<int>("id");
+	def.Add<String>("code");
+	def.Add<bool>("deleted");
+	def.PhysicalLayout();
+
+	TableCache cache;
+	cache.Init(def, "id", "deleted");
+
+	int s1 = cache.Upsert(1, [](RecordSet::Record r) {
+		r[0].Set(1); r[1].Set("A100"); r[2].Set(false);
+	});
+	int s2 = cache.Upsert(2, [](RecordSet::Record r) {
+		r[0].Set(2); r[1].Set("B200"); r[2].Set(false);
+	});
+	EXPECT_EQ(cache.GetCount(), 2);
+	EXPECT_TRUE(cache.Remove(1));
+	EXPECT_EQ(cache.GetCount(), 1);
+	EXPECT_EQ(cache.GetFreeSlotCount(), 1);
+	EXPECT_EQ(cache.FindSlot(2), s2); // slot 2 never shifted
+
+	// Next insert reuses slot s1.
+	int s3 = cache.Upsert(3, [](RecordSet::Record r) {
+		r[0].Set(3); r[1].Set("C300"); r[2].Set(false);
+	});
+	EXPECT_EQ(s3, s1);
+	EXPECT_EQ(cache.GetFreeSlotCount(), 0);
+	EXPECT_EQ(cache.GetSlotCount(), 2);
+
+	// Backend-agnostic loader + Invalidate/Refresh delta sync.
+	int loadCalls = 0;
+	cache.SetLoader([&](const String&) {
+		++loadCalls;
+		RecordSet delta(RecordDef{def});
+		delta.Append();
+		delta(0).Set(2); delta(1).Set("B200-UPDATED"); delta(2).Set(false);
+		delta.Append();
+		delta(0).Set(3); delta(1).Set("C300"); delta(2).Set(true); // soft-delete
+		delta.Append();
+		delta(0).Set(4); delta(1).Set("D400"); delta(2).Set(false);
+		return delta;
+	});
+
+	EXPECT_EQ(cache.Refresh(true), 3);
+	EXPECT_EQ(loadCalls, 1);
+	EXPECT_EQ(cache.Refresh(), 0); // clean, should not reload
+	EXPECT_EQ(loadCalls, 1);
+
+	EXPECT_EQ(cache.GetCount(), 2);
+	EXPECT_EQ(cache.GetRow(2)[1].Get<String>(), "B200-UPDATED");
+	EXPECT_FALSE(cache.Contains(3));
+	EXPECT_EQ(cache.GetRow(4)[1].Get<String>(), "D400");
+
+	RecordView view = cache.MakeView();
+	view.Sort("code");
+	ASSERT_EQ(view.GetCount(), 2);
+	EXPECT_EQ(view[0][0].Get<int>(), 2);
+	EXPECT_EQ(view[1][0].Get<int>(), 4);
+
+	cache.Invalidate();
+	EXPECT_TRUE(cache.IsDirty());
+}

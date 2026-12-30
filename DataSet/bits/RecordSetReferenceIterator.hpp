@@ -70,12 +70,15 @@ public:
 	using reference = value_type&;
 	using iterator_category = std::random_access_iterator_tag;
 	
-	Iterator(const RecordDef* def, void* base) : row(def, base) {}
+	Iterator(const RecordSet* rset, int index) : rset(rset), index(index)
+	{
+		SyncRow();
+	}
 
-	reference operator*() { return row; }
-	const Record& operator*() const { return row; }
-	pointer operator->() { return &row; }
-	const Record* operator->() const { return &row; }
+	reference operator*() { SyncRow(); return row; }
+	const Record& operator*() const { SyncRow(); return row; }
+	pointer operator->() { SyncRow(); return &row; }
+	const Record* operator->() const { SyncRow(); return &row; }
 
 	// Indexing a proxy iterator must not advance it or return a reference to
 	// a temporary iterator's record.
@@ -88,8 +91,7 @@ public:
 
 	Iterator& operator+=(difference_type n)
 	{
-		if(n)
-			row.base = static_cast<char*>(row.base) + n * row.rdef->GetRecordSize();
+		index += int(n);
 		return *this;
 	}
 	Iterator& operator-=(difference_type n) { return *this += -n; }
@@ -99,23 +101,34 @@ public:
 
 	difference_type operator-(const Iterator& other) const
 	{
-		ASSERT(row.rdef == other.row.rdef);
-		if(row.base == other.row.base)
-			return 0;
-		return (static_cast<char*>(row.base) - static_cast<char*>(other.row.base))
-		     / row.rdef->GetRecordSize();
+		ASSERT(rset == other.rset);
+		return difference_type(index) - difference_type(other.index);
 	}
 	std::strong_ordering operator<=>(const Iterator& rhs) const
 	{
-		ASSERT(row.rdef == rhs.row.rdef);
-		return row.base <=> rhs.row.base;
+		ASSERT(rset == rhs.rset);
+		return index <=> rhs.index;
 	}
 	bool operator==(const Iterator& rhs) const
 	{
-		return row.rdef == rhs.row.rdef && row.base == rhs.row.base;
+		return rset == rhs.rset && index == rhs.index;
 	}
 
 private:
-	Record row;
+	void SyncRow() const
+	{
+		if(rset && index >= 0 && index < rset->RecordCount()) {
+			row.rdef = &rset->GetRecordDef();
+			row.base = const_cast<char*>(rset->GetRowBase(size_t(index)));
+		}
+		else {
+			row.rdef = rset ? &rset->GetRecordDef() : nullptr;
+			row.base = nullptr;
+		}
+	}
+
+	const RecordSet* rset = nullptr;
+	int index = 0;
+	mutable Record row;
 	friend class RecordSet;
 };

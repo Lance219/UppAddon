@@ -10,24 +10,24 @@ class RecordSet
 		using FieldValue = FieldDef::FieldValue;
 
 		RecordSet()
-				: data ( nullptr ), recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
+				: recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
 		{
 			name[0] = '\0';
 		}
 
 		RecordSet ( RecordDef && recordDef )
 				: recordDef ( std::move ( recordDef ) ),
-				data ( nullptr ), recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
+				recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
 		{
 			name[0] = '\0';
 		}
 
 		RecordSet(RecordSet&& rs) noexcept
-			: recordDef(std::move(rs.recordDef)), data(rs.data), recordCount(rs.recordCount),
-			  capacity(rs.capacity), curRecord(rs.curRecord)
+			: recordDef(std::move(rs.recordDef)), chunks(std::move(rs.chunks)),
+			  recordCount(rs.recordCount), capacity(rs.capacity), curRecord(rs.curRecord)
 		{
 			SetName(rs.GetName());
-			rs.data = nullptr;
+			rs.chunks.Clear();
 			rs.recordCount = rs.capacity = rs.curRecord = 0;
 			rs.name[0] = 0;
 		}
@@ -36,14 +36,14 @@ class RecordSet
 		{
 			if(this != &rs) {
 				DestroyRows(0, recordCount);
-				delete[] data;
+				FreeChunks();
 				recordDef = std::move(rs.recordDef);
-				data = rs.data;
+				chunks = std::move(rs.chunks);
 				recordCount = rs.recordCount;
 				capacity = rs.capacity;
 				curRecord = rs.curRecord;
 				SetName(rs.GetName());
-				rs.data = nullptr;
+				rs.chunks.Clear();
 				rs.recordCount = rs.capacity = rs.curRecord = 0;
 				rs.name[0] = '\0';
 			}
@@ -64,7 +64,10 @@ class RecordSet
 
 		const char * GetRowBase ( size_t row ) const
 		{
-			return data ? data + row * RecordSize() : nullptr;
+			const size_t ci = row >> rows_per_chunk_shift;
+			if(ci >= size_t(chunks.GetCount()))
+				return nullptr;
+			return chunks[int(ci)] + (row & rows_per_chunk_mask) * size_t(RecordSize());
 		}
 
 		auto GetFieldIndex(const char * fldName)const
@@ -299,12 +302,24 @@ class RecordSet
 
 
 		static constexpr size_t max_name_len = 31;
+		static constexpr size_t rows_per_chunk_shift = 8; // 256 rows per chunk
+		static constexpr size_t rows_per_chunk = size_t(1) << rows_per_chunk_shift;
+		static constexpr size_t rows_per_chunk_mask = rows_per_chunk - 1;
 
 		static void DoSwapRecord ( Iterator i, Iterator j );
+		static int CompareRecords ( const Record& lhs, const Record& rhs, const Vector<int>& by );
+		Vector<int> ParseSortBy ( const char* sortby ) const;
+
+		// Exposed for RecordSet::Iterator and internal helpers.
+		int GetCapacity() const noexcept { return capacity; }
+		int GetChunkCount() const noexcept { return chunks.GetCount(); }
+
+		// Resets an existing row slot to freshly constructed default/NULL state.
+		void ResetRow(int row);
 
 	protected:
 		RecordDef recordDef;
-		char * data; // means void*, simpler to operate on
+		Vector<char*> chunks;
 		char   name[max_name_len + 1];
 		int recordCount;
 		int capacity;
@@ -314,9 +329,11 @@ class RecordSet
 		RecordSet(const RecordSet&) = delete;
 		RecordSet& operator=(const RecordSet& rhs) = delete;
 
-		Vector<int> ParseSortBy(const char* sortby);
+		void ConstructRow(char* base);
 		void DestroyRows(int first, int end);
+		void FreeChunks();
 		void ResetEmptyStorage();
+		char* GetRowBaseMutable(size_t row) const { return const_cast<char*>(GetRowBase(row)); }
 
 
 	public:
@@ -351,7 +368,7 @@ inline RecordSet::Iterator RecordSet::begin() const
 
 inline RecordSet::Iterator RecordSet::Begin() const
 {
-	return Iterator ( &GetRecordDef(), data );
+	return Iterator ( this, 0 );
 }
 
 inline RecordSet::Iterator RecordSet::end() const
@@ -361,7 +378,7 @@ inline RecordSet::Iterator RecordSet::end() const
 
 inline RecordSet::Iterator RecordSet::End() const
 {
-	return Iterator ( &GetRecordDef(), const_cast<char*> ( GetRowBase ( recordCount ) ) );
+	return Iterator ( this, recordCount );
 }
 
 inline RecordSet::Record RecordSet::operator[] ( int i )
