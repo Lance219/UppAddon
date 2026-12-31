@@ -1,5 +1,6 @@
 #include "../DataSet.h"
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -636,6 +637,511 @@ void RecordSet::DoSwapRecord(RecordSet::Iterator i, RecordSet::Iterator j)
 	const int sz = i.rset->RecordSize();
 	for(int k = 0; k < sz; ++k)
 		Swap(p[k], q[k]);
+}
+
+namespace {
+
+bool ParseStrictUint64(const char* s, uint64& out)
+{
+	if(!s)
+		return false;
+	while(*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+		++s;
+	const char* end = s + std::strlen(s);
+	while(end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n'))
+		--end;
+	if(s == end || *s == '-')
+		return false;
+	auto res = std::from_chars(s, end, out);
+	return res.ec == std::errc{} && res.ptr == end;
+}
+
+bool ParseStrictInt64(const char* s, int64& out)
+{
+	if(!s)
+		return false;
+	while(*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+		++s;
+	const char* end = s + std::strlen(s);
+	while(end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n'))
+		--end;
+	if(s == end)
+		return false;
+	auto res = std::from_chars(s, end, out);
+	return res.ec == std::errc{} && res.ptr == end;
+}
+
+bool ParseDigits(const char*& p, const char* end, int count, int& out)
+{
+	if(end - p < count)
+		return false;
+	int val = 0;
+	for(int i = 0; i < count; ++i) {
+		unsigned char ch = static_cast<unsigned char>(p[i]);
+		if(ch < '0' || ch > '9')
+			return false;
+		val = val * 10 + (ch - '0');
+	}
+	p += count;
+	out = val;
+	return true;
+}
+
+bool ParseIsoDateStrict(const String& s, Date& out)
+{
+	const char* p = s.Begin();
+	const char* end = s.End();
+	int y = 0, m = 0, d = 0;
+	if(!ParseDigits(p, end, 4, y) || p == end || *p++ != '-' ||
+	   !ParseDigits(p, end, 2, m) || p == end || *p++ != '-' ||
+	   !ParseDigits(p, end, 2, d) || p != end)
+		return false;
+	Date candidate(y, m, d);
+	if(!candidate.IsValid())
+		return false;
+	out = candidate;
+	return true;
+}
+
+bool ParseIsoTimeStrict(const String& s, Time& out)
+{
+	const char* p = s.Begin();
+	const char* end = s.End();
+	int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+	if(!ParseDigits(p, end, 4, y) || p == end || *p++ != '-' ||
+	   !ParseDigits(p, end, 2, m) || p == end || *p++ != '-' ||
+	   !ParseDigits(p, end, 2, d) || p == end || (*p != 'T' && *p != 't' && *p != ' '))
+		return false;
+	++p;
+	if(!ParseDigits(p, end, 2, hh) || p == end || *p++ != ':' ||
+	   !ParseDigits(p, end, 2, mm) || p == end || *p++ != ':' ||
+	   !ParseDigits(p, end, 2, ss))
+		return false;
+	if(p < end && *p == '.') {
+		++p;
+		const char* fracStart = p;
+		while(p < end && *p >= '0' && *p <= '9')
+			++p;
+		if(p == fracStart)
+			return false;
+	}
+	if(p < end && (*p == 'Z' || *p == 'z'))
+		++p;
+	if(p != end)
+		return false;
+	Time candidate(y, m, d, hh, mm, ss);
+	if(!candidate.IsValid())
+		return false;
+	out = candidate;
+	return true;
+}
+
+bool IsJsonNull(const Value& v)
+{
+	return v.IsVoid() || (v.IsNull() && !IsString(v));
+}
+
+bool ParseJsonBool(const Value& v, bool& out)
+{
+	if(v.GetType() == Upp::BOOL_V) {
+		out = (bool)v;
+		return true;
+	}
+	if(IsNumber(v)) {
+		out = (double)v != 0.0;
+		return true;
+	}
+	if(IsString(v))
+		return ParseBool(String(v), out);
+	return false;
+}
+
+void SetJsonError(String* err, const String& msg)
+{
+	if(err)
+		*err = msg;
+}
+
+} // namespace
+
+Value RecordSet::ToJsonValue() const
+{
+	Upp::ValueMap root;
+	root.Add("name", String(GetName()));
+
+	const int fc = GetFieldCount();
+	Upp::ValueArray cols;
+	for(int c = 0; c < fc; ++c) {
+		const FieldDef& fd = recordDef.GetFieldDef(c);
+		Upp::ValueMap col;
+		col.Add("name", String(fd.GetFieldName()));
+		col.Add("type", String(TypeName(fd.GetFieldType())));
+		col.Add("nullable", fd.IsNullable());
+		cols.Add(col);
+	}
+	root.Add("columns", cols);
+
+	const int rc = RecordCount();
+	Upp::ValueArray rows;
+	for(int r = 0; r < rc; ++r) {
+		const Record rec = (*this)[r];
+		Upp::ValueArray row;
+		for(int c = 0; c < fc; ++c) {
+			const FieldDef::FieldValue cell = rec[c];
+			if(cell.IsNull()) {
+				row.Add(Value());
+				continue;
+			}
+			const FieldTypeId tid = cell.GetFieldDef().GetFieldType();
+			switch(tid) {
+			case FT_BIT:    row.Add(Value(cell.Get<bit>())); break;
+			case FT_BOOL:   row.Add(Value(cell.Get<bool>())); break;
+			case FT_INT8:   row.Add(Value((int)cell.Get<std::int8_t>())); break;
+			case FT_INT16:  row.Add(Value((int)cell.Get<std::int16_t>())); break;
+			case FT_INT32:  row.Add(Value((int)cell.Get<std::int32_t>())); break;
+			case FT_UINT8:  row.Add(Value((int)cell.Get<std::uint8_t>())); break;
+			case FT_UINT16: row.Add(Value((int)cell.Get<std::uint16_t>())); break;
+			case FT_INT64: {
+				const std::int64_t i = cell.Get<std::int64_t>();
+				if(i >= -9007199254740991LL && i <= 9007199254740991LL)
+					row.Add(Value(static_cast<Upp::int64>(i)));
+				else {
+					char buf[32];
+					std::snprintf(buf, sizeof(buf), "%lld", (long long)i);
+					row.Add(Value(String(buf)));
+				}
+				break;
+			}
+			case FT_UINT32: row.Add(Value(static_cast<Upp::int64>(cell.Get<std::uint32_t>()))); break;
+			case FT_UINT64: {
+				const std::uint64_t u = cell.Get<std::uint64_t>();
+				if(u <= 9007199254740991ULL)
+					row.Add(Value(static_cast<Upp::int64>(u)));
+				else {
+					char buf[32];
+					std::snprintf(buf, sizeof(buf), "%llu", (unsigned long long)u);
+					row.Add(Value(String(buf)));
+				}
+				break;
+			}
+			case FT_FLOAT: {
+				const float f = cell.Get<float>();
+				row.Add((std::isnan(f) || std::isinf(f)) ? Value() : Value((double)f));
+				break;
+			}
+			case FT_DOUBLE: {
+				const double d = cell.Get<double>();
+				row.Add((std::isnan(d) || std::isinf(d)) ? Value() : Value(d));
+				break;
+			}
+			case FT_STRING: row.Add(Value(cell.Get<String>())); break;
+			case FT_DATE: {
+				const Date d = cell.Get<Date>();
+				if(IsNull(d))
+					row.Add(Value());
+				else {
+					char buf[16];
+					std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", (int)d.year, (int)d.month, (int)d.day);
+					row.Add(Value(String(buf)));
+				}
+				break;
+			}
+			case FT_TIME: {
+				const Time t = cell.Get<Time>();
+				if(IsNull(t))
+					row.Add(Value());
+				else {
+					char buf[32];
+					std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d",
+					              (int)t.year, (int)t.month, (int)t.day,
+					              (int)t.hour, (int)t.minute, (int)t.second);
+					row.Add(Value(String(buf)));
+				}
+				break;
+			}
+			case FT_BLOB: {
+				const Blob& b = cell.Get<Blob>();
+				row.Add(Value(Upp::Base64Encode(b.Bytes(), (int)b.Length())));
+				break;
+			}
+			case FT_VALUE: row.Add(cell.Get<Value>()); break;
+			default:       row.Add(Value()); break;
+			}
+		}
+		rows.Add(row);
+	}
+	root.Add("rows", rows);
+	return root;
+}
+
+String RecordSet::ToJson(bool pretty) const
+{
+	return Upp::AsJSON(ToJsonValue(), pretty);
+}
+
+bool RecordSet::FromJsonValue(const Value& v, String* err)
+{
+	if(err)
+		err->Clear();
+	if(!IsValueMap(v)) {
+		SetJsonError(err, "RecordSet JSON must be an object.");
+		return false;
+	}
+	const Upp::ValueMap root(v);
+	const int colsIdx = root.Find("columns");
+	if(colsIdx < 0 || !IsValueArray(root.GetValue(colsIdx))) {
+		SetJsonError(err, "RecordSet JSON missing 'columns' array.");
+		return false;
+	}
+	const Upp::ValueArray cols = root.GetValue(colsIdx);
+
+	RecordSet tmp;
+	const int nameIdx = root.Find("name");
+	if(nameIdx >= 0 && !IsJsonNull(root.GetValue(nameIdx))) {
+		if(!IsString(root.GetValue(nameIdx))) {
+			SetJsonError(err, "RecordSet 'name' must be a string.");
+			return false;
+		}
+		tmp.SetName(String(root.GetValue(nameIdx)));
+	}
+
+	const int fc = cols.GetCount();
+	Vector<FieldTypeId> colTypes;
+	Vector<bool> colNullable;
+	colTypes.Reserve(fc);
+	colNullable.Reserve(fc);
+
+	for(int c = 0; c < fc; ++c) {
+		if(!IsValueMap(cols[c])) {
+			SetJsonError(err, Upp::Format("Column %d definition must be an object.", c));
+			return false;
+		}
+		const Upp::ValueMap col(cols[c]);
+		const int cnIdx = col.Find("name");
+		const int ctIdx = col.Find("type");
+		if(cnIdx < 0 || !IsString(col.GetValue(cnIdx))) {
+			SetJsonError(err, Upp::Format("Column %d missing string 'name'.", c));
+			return false;
+		}
+		if(ctIdx < 0 || !IsString(col.GetValue(ctIdx))) {
+			SetJsonError(err, Upp::Format("Column %d missing string 'type'.", c));
+			return false;
+		}
+		const String colName = col.GetValue(cnIdx);
+		const String typeStr = col.GetValue(ctIdx);
+		const FieldTypeId tid = ParseTypeName(typeStr);
+		if(tid == FT_UNKNOWN) {
+			SetJsonError(err, Upp::Format("Column '%s' has unknown type '%s'.", colName, typeStr));
+			return false;
+		}
+		bool nullable = true;
+		const int nuIdx = col.Find("nullable");
+		if(nuIdx >= 0 && !IsJsonNull(col.GetValue(nuIdx))) {
+			if(!ParseJsonBool(col.GetValue(nuIdx), nullable)) {
+				SetJsonError(err, Upp::Format("Column '%s' has invalid 'nullable' value.", colName));
+				return false;
+			}
+		}
+		tmp.AddField(colName, tid).SetNullable(nullable);
+		colTypes.Add(tid);
+		colNullable.Add(nullable);
+	}
+	tmp.PhysicalLayout();
+
+	const int rowsIdx = root.Find("rows");
+	if(rowsIdx >= 0 && !IsJsonNull(root.GetValue(rowsIdx))) {
+		if(!IsValueArray(root.GetValue(rowsIdx))) {
+			SetJsonError(err, "RecordSet 'rows' must be an array.");
+			return false;
+		}
+		const Upp::ValueArray rows = root.GetValue(rowsIdx);
+		tmp.Reserve(rows.GetCount());
+		for(int r = 0; r < rows.GetCount(); ++r) {
+			if(!IsValueArray(rows[r])) {
+				SetJsonError(err, Upp::Format("Row %d must be an array.", r));
+				return false;
+			}
+			const Upp::ValueArray row = rows[r];
+			if(row.GetCount() != fc) {
+				SetJsonError(err, Upp::Format("Row %d has %d value(s); expected %d.", r, row.GetCount(), fc));
+				return false;
+			}
+			tmp.Append();
+			Record rec = tmp[r];
+			for(int c = 0; c < fc; ++c) {
+				const Value& cellVal = row[c];
+				FieldValue dst = rec[c];
+				if(IsJsonNull(cellVal)) {
+					if(!colNullable[c]) {
+						SetJsonError(err, Upp::Format("Row %d column %d is null but column is non-nullable.", r, c));
+						return false;
+					}
+					dst.SetNull();
+					continue;
+				}
+				const FieldTypeId tid = colTypes[c];
+				switch(tid) {
+				case FT_BIT: {
+					bool b = false;
+					if(!ParseJsonBool(cellVal, b)) {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid bit value.", r, c));
+						return false;
+					}
+					dst.SetBit(b);
+					break;
+				}
+				case FT_BOOL: {
+					bool b = false;
+					if(!ParseJsonBool(cellVal, b)) {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid bool value.", r, c));
+						return false;
+					}
+					dst.Set(b);
+					break;
+				}
+				case FT_INT8:
+				case FT_INT16:
+				case FT_INT32:
+				case FT_INT64: {
+					int64 iv = 0;
+					if(cellVal.GetType() == Upp::INT64_V || cellVal.GetType() == Upp::INT_V || cellVal.GetType() == Upp::BOOL_V)
+						iv = (int64)cellVal;
+					else if(IsNumber(cellVal))
+						iv = static_cast<int64>((double)cellVal);
+					else if(IsString(cellVal)) {
+						if(!ParseStrictInt64(String(cellVal), iv)) {
+							SetJsonError(err, Upp::Format("Row %d column %d invalid integer value.", r, c));
+							return false;
+						}
+					}
+					else {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid integer value.", r, c));
+						return false;
+					}
+					if(tid == FT_INT8)       dst.Set(static_cast<std::int8_t>(iv));
+					else if(tid == FT_INT16) dst.Set(static_cast<std::int16_t>(iv));
+					else if(tid == FT_INT32) dst.Set(static_cast<std::int32_t>(iv));
+					else                     dst.Set(static_cast<std::int64_t>(iv));
+					break;
+				}
+				case FT_UINT8:
+				case FT_UINT16:
+				case FT_UINT32:
+				case FT_UINT64: {
+					uint64 uv = 0;
+					if(cellVal.GetType() == Upp::INT64_V || cellVal.GetType() == Upp::INT_V) {
+						int64 iv = (int64)cellVal;
+						if(iv < 0) {
+							SetJsonError(err, Upp::Format("Row %d column %d negative value for unsigned column.", r, c));
+							return false;
+						}
+						uv = static_cast<uint64>(iv);
+					}
+					else if(IsNumber(cellVal)) {
+						double dv = (double)cellVal;
+						if(dv < 0.0 || std::isnan(dv) || std::isinf(dv)) {
+							SetJsonError(err, Upp::Format("Row %d column %d invalid unsigned value.", r, c));
+							return false;
+						}
+						uv = static_cast<uint64>(dv);
+					}
+					else if(IsString(cellVal)) {
+						if(!ParseStrictUint64(String(cellVal), uv)) {
+							SetJsonError(err, Upp::Format("Row %d column %d invalid unsigned integer string.", r, c));
+							return false;
+						}
+					}
+					else {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid unsigned value.", r, c));
+						return false;
+					}
+					if(tid == FT_UINT8)       dst.Set(static_cast<std::uint8_t>(uv));
+					else if(tid == FT_UINT16) dst.Set(static_cast<std::uint16_t>(uv));
+					else if(tid == FT_UINT32) dst.Set(static_cast<std::uint32_t>(uv));
+					else                      dst.Set(static_cast<std::uint64_t>(uv));
+					break;
+				}
+				case FT_FLOAT:
+				case FT_DOUBLE: {
+					double dv = 0.0;
+					if(IsNumber(cellVal))
+						dv = (double)cellVal;
+					else if(IsString(cellVal)) {
+						dv = ScanDouble(String(cellVal));
+						if(IsNull(dv)) {
+							SetJsonError(err, Upp::Format("Row %d column %d invalid float value.", r, c));
+							return false;
+						}
+					}
+					else {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid float value.", r, c));
+						return false;
+					}
+					if(tid == FT_FLOAT) dst.Set(static_cast<float>(dv));
+					else                dst.Set(dv);
+					break;
+				}
+				case FT_STRING: {
+					if(!IsString(cellVal)) {
+						SetJsonError(err, Upp::Format("Row %d column %d expected string.", r, c));
+						return false;
+					}
+					dst.Set(String(cellVal));
+					break;
+				}
+				case FT_DATE: {
+					Date d;
+					if(!IsString(cellVal) || !ParseIsoDateStrict(String(cellVal), d)) {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid ISO date.", r, c));
+						return false;
+					}
+					dst.Set(d);
+					break;
+				}
+				case FT_TIME: {
+					Time t;
+					if(!IsString(cellVal) || !ParseIsoTimeStrict(String(cellVal), t)) {
+						SetJsonError(err, Upp::Format("Row %d column %d invalid ISO timestamp.", r, c));
+						return false;
+					}
+					dst.Set(t);
+					break;
+				}
+				case FT_BLOB: {
+					if(!IsString(cellVal)) {
+						SetJsonError(err, Upp::Format("Row %d column %d expected base64 string for blob.", r, c));
+						return false;
+					}
+					String raw = Upp::Base64Decode(String(cellVal));
+					Blob b(raw.Begin(), static_cast<size_t>(raw.GetCount()));
+					dst.Set(b);
+					break;
+				}
+				case FT_VALUE:
+					dst.Set(cellVal);
+					break;
+				default:
+					SetJsonError(err, Upp::Format("Row %d column %d unsupported type.", r, c));
+					return false;
+				}
+			}
+		}
+	}
+	tmp.First();
+	*this = std::move(tmp);
+	return true;
+}
+
+bool RecordSet::FromJson(const String& json, String* err)
+{
+	if(err)
+		err->Clear();
+	Value v = Upp::ParseJSON(json);
+	if(IsError(v)) {
+		SetJsonError(err, GetErrorText(v));
+		return false;
+	}
+	return FromJsonValue(v, err);
 }
 
 END_NAMESPACE

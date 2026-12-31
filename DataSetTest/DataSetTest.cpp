@@ -397,3 +397,163 @@ TEST(TableCache, SlotReuseDeltaSyncAndInvalidateRefresh)
 	cache.Invalidate();
 	EXPECT_TRUE(cache.IsDirty());
 }
+
+TEST(RecordSetJson, RoundTripAllTypesAndNulls)
+{
+	RecordSet src;
+	src.SetName("all_types");
+	src.AddField<bit>("f_bit")
+	   .AddField<bool>("f_bool")
+	   .AddField<std::int8_t>("f_i8")
+	   .AddField<std::int16_t>("f_i16")
+	   .AddField<std::int32_t>("f_i32").SetNullable(false)
+	   .AddField<std::int64_t>("f_i64")
+	   .AddField<std::uint8_t>("f_u8")
+	   .AddField<std::uint16_t>("f_u16")
+	   .AddField<std::uint32_t>("f_u32")
+	   .AddField<std::uint64_t>("f_u64")
+	   .AddField<float>("f_float")
+	   .AddField<double>("f_double")
+	   .AddField<String>("f_string")
+	   .AddField<Date>("f_date")
+	   .AddField<Time>("f_time")
+	   .AddField<Blob>("f_blob")
+	   .AddField<Value>("f_value")
+	   .PhysicalLayout();
+
+	const char rawBytes[] = { 'A', '\0', 'B', '\x7F', (char)0xFF, '\0' };
+	src.Append();
+	src["f_bit"].SetBit(true);
+	src["f_bool"].Set(false);
+	src["f_i8"].Set<std::int8_t>(-42);
+	src["f_i16"].Set<std::int16_t>(-12345);
+	src["f_i32"].Set<std::int32_t>(-987654321);
+	src["f_i64"].Set<std::int64_t>(-900000000000000000LL);
+	src["f_u8"].Set<std::uint8_t>(250);
+	src["f_u16"].Set<std::uint16_t>(65000);
+	src["f_u32"].Set<std::uint32_t>(3000000000u);
+	src["f_u64"].Set<std::uint64_t>(0xFEEF'107F'3E48'77EDULL);
+	src["f_float"].Set(1.25f);
+	src["f_double"].Set(3.141592653589793);
+	src["f_string"].Set(String("Hello \"JSON\" \n 世界"));
+	src["f_date"].Set(Date(2026, 12, 30));
+	src["f_time"].Set(Time(2026, 12, 30, 22, 15, 45));
+	src["f_blob"].Set(Blob(rawBytes, sizeof(rawBytes)));
+	ValueMap vm;
+	vm.Add("k", 42);
+	src["f_value"].Set(Value(vm));
+
+	// Second row: all nullable columns NULL, non-nullable set.
+	src.Append();
+	src["f_i32"].Set<std::int32_t>(7);
+
+	// Third row: empty string (non-null) vs null.
+	src.Append();
+	src["f_bit"].SetBit(false);
+	src["f_i32"].Set<std::int32_t>(8);
+	src["f_u64"].Set<std::uint64_t>(123456ULL);
+	src["f_string"].Set(String(""));
+	src["f_double"].Set(std::numeric_limits<double>::quiet_NaN());
+
+	const String json = src.ToJson();
+	RecordSet dst;
+	String err;
+	ASSERT_TRUE(dst.FromJson(json, &err)) << ~err;
+	EXPECT_STREQ(dst.GetName(), "all_types");
+	ASSERT_EQ(dst.GetFieldCount(), src.GetFieldCount());
+	ASSERT_EQ(dst.RecordCount(), 3);
+	EXPECT_FALSE(dst.GetRecordDef().GetFieldDef("f_i32").IsNullable());
+
+	EXPECT_TRUE(dst(0, "f_bit").Get<bit>());
+	EXPECT_FALSE(dst(0, "f_bool").Get<bool>());
+	EXPECT_EQ(dst(0, "f_i8").Get<std::int8_t>(), -42);
+	EXPECT_EQ(dst(0, "f_i16").Get<std::int16_t>(), -12345);
+	EXPECT_EQ(dst(0, "f_i32").Get<std::int32_t>(), -987654321);
+	EXPECT_EQ(dst(0, "f_i64").Get<std::int64_t>(), -900000000000000000LL);
+	EXPECT_EQ(dst(0, "f_u8").Get<std::uint8_t>(), 250);
+	EXPECT_EQ(dst(0, "f_u16").Get<std::uint16_t>(), 65000);
+	EXPECT_EQ(dst(0, "f_u32").Get<std::uint32_t>(), 3000000000u);
+	EXPECT_EQ(dst(0, "f_u64").Get<std::uint64_t>(), 0xFEEF'107F'3E48'77EDULL);
+	EXPECT_FLOAT_EQ(dst(0, "f_float").Get<float>(), 1.25f);
+	// Upp::AsJSON formats doubles with 15 significant digits (FormatG(d, 15)).
+	EXPECT_NEAR(dst(0, "f_double").Get<double>(), 3.141592653589793, 1e-14);
+	EXPECT_EQ(dst(0, "f_string").Get<String>(), String("Hello \"JSON\" \n 世界"));
+	EXPECT_EQ(dst(0, "f_date").Get<Date>(), Date(2026, 12, 30));
+	EXPECT_EQ(dst(0, "f_time").Get<Time>(), Time(2026, 12, 30, 22, 15, 45));
+	const Blob& b = dst(0, "f_blob").Get<Blob>();
+	ASSERT_EQ(b.Length(), sizeof(rawBytes));
+	EXPECT_EQ(memcmp(b.Bytes(), rawBytes, sizeof(rawBytes)), 0);
+	EXPECT_EQ((int)ValueMap(dst(0, "f_value").Get<Value>())["k"], 42);
+
+	EXPECT_TRUE(dst(1, "f_bit").IsNull());
+	EXPECT_TRUE(dst(1, "f_string").IsNull());
+	EXPECT_TRUE(dst(1, "f_blob").IsNull());
+	EXPECT_TRUE(dst(1, "f_date").IsNull());
+	EXPECT_TRUE(dst(1, "f_time").IsNull());
+	EXPECT_EQ(dst(1, "f_i32").Get<std::int32_t>(), 7);
+
+	EXPECT_FALSE(dst(2, "f_bit").Get<bit>());
+	EXPECT_EQ(dst(2, "f_u64").Get<std::uint64_t>(), 123456ULL);
+	EXPECT_FALSE(dst(2, "f_string").IsNull());
+	EXPECT_EQ(dst(2, "f_string").Get<String>(), String(""));
+	EXPECT_TRUE(dst(2, "f_double").IsNull());
+
+	// Empty RecordSet round-trip
+	RecordSet emptySrc;
+	emptySrc.SetName("empty_tbl");
+	emptySrc.AddField<int32>("id").PhysicalLayout();
+	RecordSet emptyDst;
+	ASSERT_TRUE(emptyDst.FromJson(emptySrc.ToJson(), &err)) << ~err;
+	EXPECT_STREQ(emptyDst.GetName(), "empty_tbl");
+	EXPECT_EQ(emptyDst.GetFieldCount(), 1);
+	EXPECT_EQ(emptyDst.RecordCount(), 0);
+}
+
+TEST(DataSetJson, MultiRecordSetAndErrorCases)
+{
+	DataSet ds;
+	RecordSet& meta = ds.Add("meta");
+	meta.AddField<String>("title").AddField<Date>("as_of").PhysicalLayout();
+	meta.Append();
+	meta["title"] = "Balance Sheet";
+	meta["as_of"] = Date(2026, 12, 31);
+
+	RecordSet& lines = ds.Add("lines");
+	lines.AddField<int32>("id").AddField<double>("amount").PhysicalLayout();
+	lines.Append();
+	lines["id"] = 1;
+	lines["amount"] = 123.45;
+	lines.Append();
+	lines["id"] = 2;
+	lines["amount"] = -67.89;
+
+	String err;
+	DataSet out;
+	ASSERT_TRUE(out.FromJson(ds.ToJson(), &err)) << ~err;
+	ASSERT_EQ(out.GetCount(), 2u);
+	EXPECT_STREQ(out[0].GetName(), "meta");
+	EXPECT_STREQ(out[1].GetName(), "lines");
+	EXPECT_EQ(out["meta"](0, "title").Get<String>(), "Balance Sheet");
+	EXPECT_EQ(out["meta"](0, "as_of").Get<Date>(), Date(2026, 12, 31));
+	ASSERT_EQ(out["lines"].RecordCount(), 2);
+	EXPECT_DOUBLE_EQ(out["lines"](1, "amount").Get<double>(), -67.89);
+
+	// Error cases
+	RecordSet bad;
+	EXPECT_FALSE(bad.FromJson("{not json", &err));
+	EXPECT_FALSE(err.IsEmpty());
+
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"bogus\"}],\"rows\":[]}", &err));
+	EXPECT_FALSE(err.IsEmpty());
+
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"int32\"}],\"rows\":[[1,2]]}", &err));
+	EXPECT_FALSE(err.IsEmpty());
+
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"int32\",\"nullable\":false}],\"rows\":[[null]]}", &err));
+	EXPECT_FALSE(err.IsEmpty());
+
+	DataSet badDs;
+	EXPECT_FALSE(badDs.FromJson("{\"recordsets\":[{}]}", &err));
+	EXPECT_FALSE(badDs.FromJson("{\"wrong\":[]}", &err));
+	EXPECT_FALSE(err.IsEmpty());
+}

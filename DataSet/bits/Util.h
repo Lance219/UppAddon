@@ -85,6 +85,7 @@ enum FieldTypeId : unsigned char {
 int TypeAlign(FieldTypeId fid);
 int TypeSize(FieldTypeId fid);
 const char* TypeName(FieldTypeId fid);
+FieldTypeId ParseTypeName(const char* name);
 // bool IsPOD(FieldTypeId fid);
 
 // compile time type-to-id conversion

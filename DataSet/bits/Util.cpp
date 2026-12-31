@@ -33,6 +33,17 @@ const char* TypeName(FieldTypeId fid)
 	return "unknown";
 }
 
+FieldTypeId ParseTypeName(const char* name)
+{
+	if(!name || !*name)
+		return FT_UNKNOWN;
+	for(int i = 0; i < int(FT_PCHAR); ++i) {
+		if(StrICmp(basic_types[i].name, name) == 0)
+			return static_cast<FieldTypeId>(i);
+	}
+	return FT_UNKNOWN;
+}
+
 bool ParseBool(const char* input, bool& output)
 {
 	if(!input)

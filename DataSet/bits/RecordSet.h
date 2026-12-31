@@ -118,6 +118,11 @@ class RecordSet
 			return s;
 		}
 
+		Upp::Value ToJsonValue() const;
+		String     ToJson(bool pretty = false) const;
+		bool       FromJsonValue(const Upp::Value& v, String* err = nullptr);
+		bool       FromJson(const String& json, String* err = nullptr);
+
 		void Clear();
 
 		~RecordSet();
