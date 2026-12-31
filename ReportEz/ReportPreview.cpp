@@ -1,6 +1,61 @@
 #include "ReportPreview.h"
+#include <Painter/Painter.h>
 
 NAMESPACE_UPP
+
+// Icons from Phosphor Icons — MIT License
+// https://github.com/phosphor-icons/core
+static Image RenderPreviewSvgIcon(const char* svg, Color lightColor, int px = 14)
+{
+	if(!svg || !*svg)
+		return Image();
+	int s = max(px, DPI(px));
+	Size sz(s, s);
+	Color ink = IsDarkTheme() ? Blend(lightColor, White(), 90) : lightColor;
+	return MakeImage(
+		[&] {
+			StringBuffer key;
+			RawCat(key, svg);
+			RawCat(key, sz.cx);
+			RawCat(key, sz.cy);
+			RawCat(key, ink);
+			return String(key);
+		},
+		[&] {
+			Sizef dim;
+			Rectf vb;
+			GetSVGDimensions(svg, dim, vb);
+			if(IsNull(vb))
+				vb = !IsNull(dim) ? Rectf(dim) : GetSVGBoundingBox(svg);
+			if(IsNull(vb) || vb.GetWidth() <= 0 || vb.GetHeight() <= 0)
+				return Image();
+			ImageBuffer ib(sz);
+			Fill(~ib, RGBAZero(), ib.GetLength());
+			{
+				BufferPainter sw(ib, MODE_ANTIALIASED);
+				double scale = min(sz.cx / vb.GetWidth(), sz.cy / vb.GetHeight());
+				sw.Translate((sz.cx - vb.GetWidth() * scale) / 2.0,
+				             (sz.cy - vb.GetHeight() * scale) / 2.0);
+				sw.Scale(scale);
+				sw.Translate(-vb.left, -vb.top);
+				RenderSVG(sw, svg, ink);
+			}
+			return Image(ib);
+		}
+	);
+}
+
+static Image PreviewPrintIcon()
+{
+	static constexpr char kSvg[] = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232,96v80H192V152H64v24H24V96c0-8.84,7.76-16,17.33-16H214.67C224.24,80,232,87.16,232,96Z" opacity="0.2"/><path d="M214.67,72H200V40a8,8,0,0,0-8-8H64a8,8,0,0,0-8,8V72H41.33C27.36,72,16,82.77,16,96v80a8,8,0,0,0,8,8H56v32a8,8,0,0,0,8,8H192a8,8,0,0,0,8-8V184h32a8,8,0,0,0,8-8V96C240,82.77,228.64,72,214.67,72ZM72,48H184V72H72ZM184,208H72V160H184Zm40-40H200V152a8,8,0,0,0-8-8H64a8,8,0,0,0-8,8v16H32V96c0-4.41,4.19-8,9.33-8H214.67c5.14,0,9.33,3.59,9.33,8Zm-24-52a12,12,0,1,1-12-12A12,12,0,0,1,200,116Z"/></svg>)svg";
+	return RenderPreviewSvgIcon(kSvg, Color(0x33, 0x41, 0x55));
+}
+
+static Image PreviewPdfIcon()
+{
+	static constexpr char kSvg[] = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,88H152V32Z" opacity="0.2"/><path d="M224,152a8,8,0,0,1-8,8H192v16h16a8,8,0,0,1,0,16H192v16a8,8,0,0,1-16,0V152a8,8,0,0,1,8-8h32A8,8,0,0,1,224,152ZM92,172a28,28,0,0,1-28,28H56v8a8,8,0,0,1-16,0V152a8,8,0,0,1,8-8H64A28,28,0,0,1,92,172Zm-16,0a12,12,0,0,0-12-12H56v24h8A12,12,0,0,0,76,172Zm88,8a36,36,0,0,1-36,36H112a8,8,0,0,1-8-8V152a8,8,0,0,1,8-8h16A36,36,0,0,1,164,180Zm-16,0a20,20,0,0,0-20-20h-8v40h8A20,20,0,0,0,148,180ZM40,112V40A16,16,0,0,1,56,24h96a8,8,0,0,1,5.66,2.34l56,56A8,8,0,0,1,216,88v24a8,8,0,0,1-16,0V96H152a8,8,0,0,1-8-8V40H56v72a8,8,0,0,1-16,0ZM160,80h28.69L160,51.31Z"/></svg>)svg";
+	return RenderPreviewSvgIcon(kSvg, Color(0xDC, 0x26, 0x26));
+}
 
 ReportPreviewCtrl::PageCanvas::PageCanvas(ReportPreviewCtrl& owner)
 	: owner(owner)
@@ -137,8 +192,8 @@ ReportPreviewCtrl::ReportPreviewCtrl()
 	dlZoom <<= ZOOM_FIT_WIDTH;
 	toolbar.Add(dlZoom.LeftPos(x, DPI(105)).TopPos(top, bh));
 
-	toolbar.Add(btnPrint.SetLabel(t_("Print...")).RightPos(DPI(104), DPI(90)).TopPos(top, bh));
-	toolbar.Add(btnPdf.SetLabel(t_("Save PDF...")).RightPos(DPI(6), DPI(92)).TopPos(top, bh));
+	toolbar.Add(btnPrint.SetImage(PreviewPrintIcon()).SetLabel(t_("Print...")).RightPos(DPI(116), DPI(92)).TopPos(top, bh));
+	toolbar.Add(btnPdf.SetImage(PreviewPdfIcon()).SetLabel(t_("Save PDF...")).RightPos(DPI(6), DPI(104)).TopPos(top, bh));
 
 	btnFirst.WhenPush = [this] { GoToPage(0); };
 	btnPrev.WhenPush  = [this] { GoToPage(curPage - 1); };
