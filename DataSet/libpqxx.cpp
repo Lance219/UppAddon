@@ -621,6 +621,16 @@ void Connection::CommitTrans()
 }
 void Connection::RollBack() { (void)Exec("ROLLBACK"); }
 
+bool Connection::IsAlive() const
+{
+	return _conn != nullptr && PQstatus(_conn) == CONNECTION_OK;
+}
+
+bool Connection::InTransaction() const
+{
+	return _conn != nullptr && PQtransactionStatus(_conn) != PQTRANS_IDLE;
+}
+
 String Connection::EscapeLiteral(const char* str)
 {
 	if(!_conn || !str)

@@ -147,6 +147,8 @@ public:
 	void BeginTrans();
 	void CommitTrans();
 	void RollBack();
+	bool IsAlive() const;
+	bool InTransaction() const;
 
 	Upp::String EscapeLiteral(const char* str);
 	const char* DatabaseName() const;
