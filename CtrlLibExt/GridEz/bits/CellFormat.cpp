@@ -106,6 +106,54 @@ void CellPainter::Paint()
 		return;
 	}
 
+	bool has_sort_ind = false;
+	if(p && p->IsSortIndicatorCell(row, col)) {
+		GridEz::SortOrder order = p->GetColumnSortOrder(col);
+		if(order != GridEz::SORT_NONE) {
+			int arrow_w = Upp::DPI(8);
+			int arrow_h = Upp::DPI(5);
+			int gap = Upp::DPI(4);
+			String badge;
+			Upp::Font badge_font = Font();
+			Size bsz(0, 0);
+			if(p->GetSortColumns().GetCount() > 1) {
+				int prio = p->GetColumnSortPriority(col);
+				if(prio > 0) {
+					badge = Upp::AsString(prio);
+					int fh = badge_font.GetHeight();
+					if(fh <= 0)
+						fh = Upp::StdFont().GetHeight();
+					badge_font.Height(max(Upp::DPI(9), fh * 7 / 10));
+					badge_font.Bold(false);
+					bsz = Upp::GetTextSize(badge, badge_font);
+				}
+			}
+			int badge_gap = badge.IsEmpty() ? 0 : Upp::DPI(2);
+			int ind_w = arrow_w + badge_gap + bsz.cx;
+			if(r.Width() >= ind_w) {
+				int ix = r.right - ind_w;
+				int cy = (r.top + r.bottom) / 2;
+				Point pts[3];
+				if(order == GridEz::SORT_ASC) {
+					pts[0] = Point(ix + arrow_w / 2, cy - arrow_h / 2);
+					pts[1] = Point(ix + arrow_w,     cy + arrow_h / 2);
+					pts[2] = Point(ix,               cy + arrow_h / 2);
+				}
+				else {
+					pts[0] = Point(ix,               cy - arrow_h / 2);
+					pts[1] = Point(ix + arrow_w,     cy - arrow_h / 2);
+					pts[2] = Point(ix + arrow_w / 2, cy + arrow_h / 2);
+				}
+				w.DrawPolygon(pts, 3, Ink());
+				if(!badge.IsEmpty())
+					w.DrawText(ix + arrow_w + badge_gap, cy - bsz.cy / 2, badge, badge_font,
+					           Blend(Ink(), Paper(), 70));
+				r.right = max(r.left, ix - gap);
+				has_sort_ind = true;
+			}
+		}
+	}
+
 	if(ctrl != nullptr) {
 		if(cellrect != visible_rect) {
 			CheckBox(*ctrl, r, visible_rect);
@@ -129,7 +177,7 @@ void CellPainter::Paint()
 		case ALIGN_BOTTOM: y += r.Height() - sz.cy; break;
 		default: break;
 		}
-		if(treecell)
+		if(treecell || has_sort_ind)
 			w.IntersectClip(r);
 		Upp::DrawSmartText(w, x, y, r.GetWidth(), text, Font(), Ink());
 	}

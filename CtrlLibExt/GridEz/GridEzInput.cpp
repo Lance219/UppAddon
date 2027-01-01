@@ -10,6 +10,8 @@ void GridEz::MouseWheel(Point, int zdelta, dword)
 void GridEz::LeftDown(Point p, dword flags)
 {
 	auto cp = GridToCell(p);
+	sort_press_col = -1;
+	sort_press_ctrl = false;
 	if(IsEditing() && (cp.row != editrow || cp.col != editcol)) {
 		if(!AcceptEdit())
 			return;
@@ -23,6 +25,15 @@ void GridEz::LeftDown(Point p, dword flags)
 	}
 
 	bool resizing = (cached_data.resizing_rc != -1);
+	if(!resizing && IsSortableHeaderCell(cp.row, cp.col)) {
+		if(IsWantFocus())
+			SetFocus();
+		sort_press_col = static_cast<int16>(cp.col);
+		sort_press_ctrl = (flags & Upp::K_CTRL) != 0;
+		if(WhenLeftClick)
+			WhenLeftClick(p, flags);
+		return;
+	}
 	if(resizing) {
 		SetCapture();
 		if(cached_data.is_row) {
@@ -124,8 +135,20 @@ void GridEz::LeftDown(Point p, dword flags)
 		WhenLeftClick(p, flags);
 }
 
-void GridEz::LeftUp(Point, dword flags)
+void GridEz::LeftUp(Point p, dword flags)
 {
+	if(sort_press_col >= 0) {
+		int col = sort_press_col;
+		bool multi = sort_press_ctrl || ((flags & Upp::K_CTRL) != 0);
+		sort_press_col = -1;
+		sort_press_ctrl = false;
+		auto cp = GridToCell(p);
+		if(cp.col == col && IsSortableHeaderCell(cp.row, cp.col))
+			ToggleSortColumn(col, multi);
+		if(HasCapture())
+			ReleaseCapture();
+		return;
+	}
 	if(drag_selecting) {
 		bool should_edit = oneclickedit && !drag_moved &&
 		                   !(flags & (Upp::K_CTRL | Upp::K_SHIFT)) &&
@@ -147,6 +170,8 @@ void GridEz::LeftUp(Point, dword flags)
 
 void GridEz::CancelMode()
 {
+	sort_press_col = -1;
+	sort_press_ctrl = false;
 	drag_selecting = false;
 	drag_moved = false;
 	drag_base_selection.Clear();
@@ -155,9 +180,16 @@ void GridEz::CancelMode()
 
 void GridEz::LeftDouble(Point p, dword flags)
 {
+	auto cp = GridToCell(p);
+	if(cached_data.resizing_rc == -1 && IsSortableHeaderCell(cp.row, cp.col)) {
+		if(IsEditing() && (cp.row != editrow || cp.col != editcol) && !AcceptEdit())
+			return;
+		sort_press_col = static_cast<int16>(cp.col);
+		sort_press_ctrl = (flags & Upp::K_CTRL) != 0;
+		return;
+	}
 	if(multiselect && (flags & (Upp::K_CTRL | Upp::K_SHIFT)))
 		return;
-	auto cp = GridToCell(p);
 	if(cp.col == treecol && HasChildren(cp.row)) {
 		if(IsTreeButton(cp))
 			return;
@@ -277,6 +309,9 @@ Image GridEz::CursorImage(Point p, dword)
 		}
 		else [[likely]] {
 			cached_data.resizing_rc = -1;
+			auto cp = GridToCell(p);
+			if(IsSortableHeaderCell(cp.row, cp.col))
+				return Image::Hand();
 		}
 	}
 	return cached_data.resizing_rc == -1 ? Image::Arrow()

@@ -23,17 +23,20 @@ struct MyApp :  WithMainLayout<TopWindow>
 		CtrlLayout(coord);
 		CtrlLayout(layout);
 		tab.Add(accounts, t_("Tree grid"));
+		tab.Add(sortable, t_("Sortable Table"));
 		tab.Add(fs,t_("Apple Income Statement"));
 		tab.Add(ctrl,"Ctrls Layout");
 		tab.Add(coord, t_("Coordinate Translation"));
 		tab.Add(layout, t_("More Controls"));
 		accounts.SizePos();
+		sortable.SizePos();
 		fs.SizePos();
 		ctrl.SizePos();
 		layout.SizePos();
 		coord.SizePos();
 
 		InitAccounts();
+		InitSortableTab();
 		AppleFS();
 		InitCtrlTab();
 		InitLayoutTab();
@@ -65,6 +68,7 @@ struct MyApp :  WithMainLayout<TopWindow>
 	bool PaintCell(CellPainter& info);
 	
 	void InitAccounts();
+	void InitSortableTab();
 	void AppleFS();
 	void InitCtrlTab();
 	void InitLayoutTab();
@@ -72,6 +76,7 @@ struct MyApp :  WithMainLayout<TopWindow>
 public:
 	EditString edit;
 	GridEz accounts;
+	GridEz sortable;
 	GridEz fs;
 	WithGridEzLayout<Ctrl> ctrl;
 	WithCoordinateTranslationLayout<Ctrl> coord;
@@ -102,7 +107,7 @@ static String Format(double number, unsigned decimal, const char * zeroAs="");
 void MyApp::InitAccounts()
 {
 	auto& g = accounts;
-	g.TreeColumn().FitColumns().NoBorders().DefaultRowHeight(DPI(34))
+	g.TreeColumn().Sorting().FitColumns().NoBorders().DefaultRowHeight(DPI(34))
 		.Font(StdFont().Height(DPI(16))).PaddingLeft(DPI(8)).PaddingRight(DPI(18));
 	g.AddColumn(DPI(340)).ScaleWeight(52);
 	for(int i = 0; i < 3; ++i)
@@ -134,6 +139,44 @@ void MyApp::InitAccounts()
 		}
 		return false;
 	};
+}
+
+void MyApp::InitSortableTab()
+{
+	struct StatusConvert : Upp::Convert {
+		Value Format(const Value& q) const override
+		{
+			switch(int(q)) {
+			case 1:  return "Pending";
+			case 2:  return "Approved";
+			case 3:  return "Closed";
+			default: return "Unknown";
+			}
+		}
+	};
+	static StatusConvert status_conv;
+
+	auto& g = sortable;
+	g.Sorting().AllowMultipleRowSelection().FitColumns()
+		.DefaultRowHeight(DPI(28)).PaddingLeft(DPI(6)).PaddingRight(DPI(8));
+	g.AddColumn("Dept", DPI(120)).ScaleWeight(2);
+	g.AddColumn("Owner", DPI(130)).ScaleWeight(2);
+	g.AddColumn("Amount", DPI(110)).HorzAlign(ALIGN_RIGHT).ScaleWeight(2);
+	g.AddColumn("Date", DPI(120)).ScaleWeight(2);
+	g.AddColumn("Status", DPI(110)).SetConvert(status_conv).ScaleWeight(2);
+	g.AddColumn("Note", DPI(160)).NoSorting().ScaleWeight(3);
+
+	g.AddRow("Sales",       "Bob",   420.50, Date(2026, 3, 15), 2, "Q1 renewal");
+	g.AddRow("Engineering", "Alice", 980.00, Date(2026, 1, 22), 1, "Build servers");
+	g.AddRow("Sales",       "Carol", 150.25, Date(2026, 2, 10), 3, "Travel");
+	g.AddRow("Engineering", "Dave",  640.00, Date(2026, 3,  5), 2, "Monitoring");
+	g.AddRow("Sales",       "Alice", 710.75, Date(2026, 1, 30), 1, "Trade show");
+	g.AddRow("Finance",     "Eve",   310.00, Date(2026, 2, 28), 3, "Audit prep");
+	g.AddRow("Engineering", "Bob",   420.50, Date(2026, 2, 14), 2, "Licenses");
+	g.AddRow("Finance",     "Alice", 530.00, Date(2026, 3,  1), 1, "Tax filing");
+	g.AddRow("Total",       "",     4162.00, Value(Null),       Value(Null), "Pinned summary")
+		.GetRowFormat().Bold(tribool::Yes);
+	g.SetFixedBottomRowCount(1);
 }
 
 void MyApp::AppleFS()

@@ -68,5 +68,45 @@ void GridEz::JoinedCellManager::RemoveRows(int row, int count)
 	joinedCells.SetCount(j);
 }
 
+int GridEz::JoinedCellManager::FindRegionContaining(int col, int row) const
+{
+	for(int i = 0; i < joinedCells.size(); ++i)
+		if(joinedCells[i].Contains(col, row))
+			return i;
+	return -1;
+}
+
+bool GridEz::JoinedCellManager::HasMultiRowJoinInRange(int first_row, int last_row) const
+{
+	for(int i = 0; i < joinedCells.size(); ++i) {
+		const Rect& r = joinedCells[i];
+		if(r.Height() > 1 && r.top <= last_row && r.bottom > first_row)
+			return true;
+	}
+	return false;
+}
+
+void GridEz::JoinedCellManager::RemapSingleRowJoins(const Vector<int>& inv_perm,
+                                                     int first_row, int last_row)
+{
+	bool changed = false;
+	for(int i = 0; i < joinedCells.size(); ++i) {
+		Rect& r = joinedCells[i];
+		if(r.Height() == 1 && r.top >= first_row && r.top <= last_row) {
+			int new_top = inv_perm[r.top];
+			if(new_top != r.top) {
+				r.top = new_top;
+				r.bottom = new_top + 1;
+				changed = true;
+			}
+		}
+	}
+	if(changed) {
+		std::sort(joinedCells.begin(), joinedCells.end(), [](const Rect& a, const Rect& b) {
+			return a.left != b.left ? a.left < b.left : a.top < b.top;
+		});
+	}
+}
+
 
 END_NAMESPACE

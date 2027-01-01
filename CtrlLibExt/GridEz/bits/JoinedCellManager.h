@@ -15,6 +15,9 @@ public:
 	
 	bool RemoveRegionContainsCell(int col, int row);
 	void RemoveRows(int row, int count = 1);
+	int  FindRegionContaining(int col, int row) const;
+	bool HasMultiRowJoinInRange(int first_row, int last_row) const;
+	void RemapSingleRowJoins(const Vector<int>& inv_perm, int first_row, int last_row);
 	
 	String ToString()const{ return joinedCells.ToString(); }
 private:

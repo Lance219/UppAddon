@@ -41,6 +41,7 @@ GridEz& GridEz::SetRowCount(int n)
 		if(n < GetRowCount())
 			joinedCells.RemoveRows(n, GetRowCount() - n);
 		rows.SetCount(n);
+		SyncOrderTokens();
 		if(currow >= n)
 			currow = -1;
 		if(multiselect && !selected_rows.IsEmpty()) {
@@ -66,6 +67,13 @@ GridEz& GridEz::SetColCount(int n)
 		cols.SetCount(n);
 		if(curcol >= n)
 			curcol = -1;
+		for(int i = sort_keys.GetCount() - 1; i >= 0; --i)
+			if(sort_keys[i].col >= n)
+				sort_keys.Remove(i);
+		if(sort_press_col >= n) {
+			sort_press_col = -1;
+			sort_press_ctrl = false;
+		}
 		InvalidateLayout();
 		Refresh();
 	}
@@ -165,14 +173,17 @@ GridEz::Row& GridEz::AddExternalRow(uint64 rowdataid, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	ASSERT(rowdataid != uint64(-1));
+	Row& r = rows.Add().StoreDataIDAndHeight(rowdataid, height);
+	AppendOrderToken();
 	InvalidateLayout();
-	return rows.Add().StoreDataIDAndHeight(rowdataid, height);
+	return r;
 }
 
 GridEz::Row& GridEz::InsertRow(int index, int height)
 {
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
+	InsertOrderToken(index);
 	if(index < GetCount() - 1) {
 		if(currow >= index)
 			++currow;
@@ -191,6 +202,7 @@ GridEz::Row& GridEz::InsertExternalRow(int index, uint64 rowid, int height)
 	ASSERT(height >= DEFAULT_ROW_HEIGHT);
 	ASSERT(rowid != uint64(-1));
 	Row* p = index >= GetCount() ? &rows.At(index) : &rows.Insert(index);
+	InsertOrderToken(index);
 	if(index < GetCount() - 1) {
 		if(currow >= index)
 			++currow;
@@ -248,13 +260,19 @@ GridEz& GridEz::Clear(bool columns)
 	drag_moved = false;
 	drag_base_selection.Clear();
 	rows.Clear();
+	row_order_tokens.Clear();
+	next_order_token = 0;
+	sort_press_col = -1;
+	sort_press_ctrl = false;
 	joinedCells.Clear();
 	scrollx.Set(0);
 	scrolly.Set(0);
 	scrolly.SetTotal(0);
 	scrollx.SetTotal(0);
-	if(columns)
+	if(columns) {
 		cols.Clear();
+		sort_keys.Clear();
+	}
 	InvalidateLayout();
 	Refresh();
 	return *this;
@@ -269,6 +287,10 @@ GridEz& GridEz::ClearNonfixedRows()
 	drag_selecting = false;
 	drag_moved = false;
 	drag_base_selection.Clear();
+	row_order_tokens.Clear();
+	next_order_token = 0;
+	sort_press_col = -1;
+	sort_press_ctrl = false;
 	if(GetCount() > GetFixedRowCount()) {
 		int n = GetCount() - GetFixedRowCount();
 		joinedCells.RemoveRows(fixedtoprows, n);

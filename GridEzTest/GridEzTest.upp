@@ -8,6 +8,7 @@ file
 	Test1.cpp,
 	Tree.cpp,
 	MultiSelect.cpp,
+	Sort.cpp,
 	GridEzTest.cpp;
 
 mainconfig

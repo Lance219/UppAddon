@@ -13,6 +13,8 @@ public:
 		, scaleweight(0)
 		, hidden(false)
 		, canresize(true)
+		, sort_mode(0)
+		, sort_by_converted(true)
 		, format(nullptr)
 		, convert(nullptr)
 	{
@@ -28,10 +30,13 @@ public:
 		, scaleweight(rhs.scaleweight)
 		, hidden(rhs.hidden)
 		, canresize(rhs.canresize)
+		, sort_mode(rhs.sort_mode)
+		, sort_by_converted(rhs.sort_by_converted)
 		, format(std::move(rhs.format))
 		, owned_edit(std::move(rhs.owned_edit))
 		, edit(rhs.edit)
 		, convert(rhs.convert)
+		, sort_cmp(std::move(rhs.sort_cmp))
 	{
 		rhs.edit = nullptr;
 	}
@@ -46,10 +51,13 @@ public:
 			scaleweight = rhs.scaleweight;
 			hidden = rhs.hidden;
 			canresize = rhs.canresize;
+			sort_mode = rhs.sort_mode;
+			sort_by_converted = rhs.sort_by_converted;
 			format = std::move(rhs.format);
 			owned_edit = std::move(rhs.owned_edit);
 			edit = rhs.edit;
 			convert = rhs.convert;
+			sort_cmp = std::move(rhs.sort_cmp);
 			rhs.edit = nullptr;
 		}
 		return *this;
@@ -112,6 +120,20 @@ public:
 	Column& Resizable(bool b = true) { return SetResizable(b); }
 	Column& NoResizable() { return SetResizable(false); }
 
+	bool                IsSortable(bool default_sortable = false) const
+	{
+		return sort_mode == 2 ? true : (sort_mode == 1 ? false : default_sortable);
+	}
+	Column&             Sorting(bool b = true) { sort_mode = b ? 2 : 1; return *this; }
+	Column&             NoSorting() { return Sorting(false); }
+	template <typename F>
+	requires std::is_invocable_r_v<int, F&, const Value&, const Value&>
+	Column&             Sorting(F&& cmp) { sort_cmp = std::forward<F>(cmp); sort_mode = 2; return *this; }
+	Column&             SetSortCompare(ValueCompare cmp) { sort_cmp = std::move(cmp); return *this; }
+	const ValueCompare& GetSortCompare() const { return sort_cmp; }
+	bool                IsSortByConverted() const { return sort_by_converted; }
+	Column&             SortByConverted(bool b = true) { sort_by_converted = b; return *this; }
+
 	Column& DataColumn(int fieldno)
 	{
 		if(fieldno < -1 || fieldno >= 0xffff)
@@ -141,8 +163,11 @@ private:
 	byte                scaleweight;
 	bool                hidden : 1;
 	bool                canresize : 1;
+	uint8               sort_mode : 2;
+	bool                sort_by_converted : 1;
 	CellFormat          format;
 	Upp::One<Ctrl>      owned_edit;
 	Upp::Ptr<Ctrl>      edit;
 	const Upp::Convert* convert;
+	ValueCompare        sort_cmp;
 };

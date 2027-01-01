@@ -105,6 +105,8 @@ ctrl GridEz {
 	bool         AutoHideSb = true ? "Automatically hide scrollbars when not needed";
 	bool         FixedRowWantCursor = false ? "Allow cursor on fixed rows";
 	bool         FixedColWantCursor = false ? "Allow cursor on fixed columns";
+	bool         Sorting = false ? "Enable column sorting by clicking headers";
+	bool         MultiSort = true ? "Allow Ctrl+click multi-column sorting";
 	int          TreeColumn = -1 ? "Column index displaying tree hierarchy (-1 for flat grid)";
 	int          SetFixedTopRowCount = 0 ? "Number of fixed header rows at top";
 	int          SetFixedBottomRowCount = 0 ? "Number of fixed summary rows at bottom";

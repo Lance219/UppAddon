@@ -24,6 +24,26 @@ public:
 public:
 	static constexpr int DT_NODATA = 0, DT_EXTERNAL = 1, DT_LOCAL = 2;
 
+	enum SortOrder : uint8 {
+		SORT_NONE = 0,
+		SORT_ASC  = 1,
+		SORT_DESC = 2,
+	};
+
+	struct SortKey : Moveable<SortKey> {
+		int       col = -1;
+		SortOrder order = SORT_NONE;
+
+		SortKey() = default;
+		SortKey(int col, SortOrder order) : col(col), order(order) {}
+
+		bool IsAscending() const  { return order == SORT_ASC; }
+		bool IsDescending() const { return order == SORT_DESC; }
+		bool operator==(const SortKey& rhs) const { return col == rhs.col && order == rhs.order; }
+	};
+
+	using ValueCompare = Upp::Function<int(const Value& a, const Value& b)>;
+
 #include "bits/Column.h"
 #include "bits/Row.h"
 #include "bits/JoinedCellManager.h"
@@ -111,6 +131,29 @@ public:
 	GridEz& ResizingRows(bool b = true) { rowcanresize = b; return *this; }
 	GridEz& NoResizingRows() { return ResizingRows(false); }
 	bool    IsResizingRows() const { return rowcanresize; }
+
+	GridEz&                Sorting(bool b = true);
+	GridEz&                NoSorting() { return Sorting(false); }
+	bool                   IsSorting() const { return allsorting; }
+	GridEz&                MultiSort(bool b = true) { multisort = b; return *this; }
+	GridEz&                NoMultiSort() { return MultiSort(false); }
+	bool                   IsMultiSort() const { return multisort; }
+	bool                   IsColSortable(int col_index) const;
+	GridEz&                SetColSortable(int col_index, bool b = true);
+	GridEz&                SetSortHeaderRow(int row) { sort_header_row = static_cast<int16>(row); Refresh(); return *this; }
+	int                    GetSortHeaderRow() const;
+	GridEz&                SetSortColumn(int col, SortOrder order = SORT_ASC, bool append = false);
+	GridEz&                SetSortColumn(int col, bool descending, bool append = false) { return SetSortColumn(col, descending ? SORT_DESC : SORT_ASC, append); }
+	GridEz&                ToggleSortColumn(int col, bool multi = false);
+	GridEz&                SetSortColumns(const Vector<SortKey>& keys);
+	GridEz&                ClearSort(bool restore_original = true);
+	GridEz&                DoSort();
+	const Vector<SortKey>& GetSortColumns() const { return sort_keys; }
+	int                    GetSortColumn() const { return sort_keys.IsEmpty() ? -1 : sort_keys[0].col; }
+	bool                   IsSortDescending() const { return !sort_keys.IsEmpty() && sort_keys[0].order == SORT_DESC; }
+	SortOrder              GetColumnSortOrder(int col) const;
+	int                    GetColumnSortPriority(int col) const;
+	bool                   IsSorted() const { return !sort_keys.IsEmpty(); }
 
 	GridEz& Remove(int row_index);
 	GridEz& Clear(bool columns = true);
@@ -385,6 +428,16 @@ private:
 	void ShiftSelectionOnInsert(int index);
 	void ShiftSelectionOnRemove(int index);
 	bool MoveEdge(int direction);
+	int   FindSortKey(int col) const;
+	bool  IsSortableHeaderCell(int row, int col) const;
+	bool  IsSortIndicatorCell(int row, int col) const;
+	Value GetSortValue(int row, int col) const;
+	void  InitOrderTokens();
+	void  SyncOrderTokens();
+	void  AppendOrderToken();
+	void  InsertOrderToken(int index);
+	void  RemoveOrderToken(int index);
+	void  ApplyRowPermutation(const Vector<int>& perm, int first, int last);
 
 	int ColWidth(const Column& col) const;
 	int RowHeight(const Row& row) const;
@@ -406,6 +459,8 @@ public:
 	Event<Point&, dword>              WhenMouseMove;
 	Event<int, Color&, Color&, dword> WhenRowColor;
 	Event<Bar&>                       WhenBar;
+	Upp::Gate<>                       WhenSort;
+	Event<>                           WhenSorted;
 
 protected:
 	Vector<Column> cols;
@@ -422,6 +477,11 @@ protected:
 	int16           drag_start_col = -1;
 	Upp::Index<int> selected_rows;
 	Upp::Index<int> drag_base_selection;
+	Vector<SortKey> sort_keys;
+	Vector<uint64>  row_order_tokens;
+	uint64          next_order_token = 0;
+	int16           sort_header_row = -1;
+	int16           sort_press_col = -1;
 	int16           defaultrowheight = 20, defaultcolwidth = 80;
 	uint8           fixedtoprows = 0, fixedbtmrows = 0, fixedleftcols = 0, fixedrightcols = 0;
 
@@ -441,6 +501,9 @@ protected:
 	bool drag_add_mode : 1      = false;
 	bool drag_toggle_val : 1    = true;
 	bool paint_as_focused : 1   = false;
+	bool allsorting : 1         = false;
+	bool multisort : 1          = true;
+	bool sort_press_ctrl : 1    = false;
 
 	void DoColAccumulator();
 	void DoRowAccumulator();
@@ -503,6 +566,7 @@ GridEz::Row& GridEz::AddHeightedRow(int height, Types&&... args)
 	}
 	else {
 		Row& r = rows.Add();
+		AppendOrderToken();
 		Row::RowData* rd = new Row::RowData;
 		rd->data_type = DT_LOCAL;
 		rd->data_cnt = static_cast<uint16>(sizeof...(args));
@@ -537,6 +601,7 @@ inline GridEz& GridEz::Remove(int r)
 	}
 	joinedCells.RemoveRows(r, 1);
 	rows.Remove(r);
+	RemoveOrderToken(r);
 	if(currow >= r)
 		currow = currow == r ? -1 : currow - 1;
 	ShiftSelectionOnRemove(r);
@@ -548,6 +613,7 @@ inline GridEz& GridEz::Remove(int r)
 inline GridEz& GridEz::Set(int row, int col)
 {
 	rows.At(row).At(col);
+	SyncOrderTokens();
 	InvalidateLayout();
 	return *this;
 }
@@ -556,6 +622,7 @@ template <typename T>
 inline GridEz& GridEz::Set(int row, int col, T value)
 {
 	rows.At(row).At(col) = Cell(std::move(value));
+	SyncOrderTokens();
 	InvalidateLayout();
 	return *this;
 }
