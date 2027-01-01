@@ -530,7 +530,7 @@ TEST(DataSetJson, MultiRecordSetAndErrorCases)
 	String err;
 	DataSet out;
 	ASSERT_TRUE(out.FromJson(ds.ToJson(), &err)) << ~err;
-	ASSERT_EQ(out.GetCount(), 2u);
+	ASSERT_EQ(out.GetCount(), 2);
 	EXPECT_STREQ(out[0].GetName(), "meta");
 	EXPECT_STREQ(out[1].GetName(), "lines");
 	EXPECT_EQ(out["meta"](0, "title").Get<String>(), "Balance Sheet");
@@ -556,4 +556,271 @@ TEST(DataSetJson, MultiRecordSetAndErrorCases)
 	EXPECT_FALSE(badDs.FromJson("{\"recordsets\":[{}]}", &err));
 	EXPECT_FALSE(badDs.FromJson("{\"wrong\":[]}", &err));
 	EXPECT_FALSE(err.IsEmpty());
+}
+
+TEST(RecordSet, AutoLayoutAndPostLayoutAddSafety)
+{
+	// Append without explicit PhysicalLayout().
+	RecordSet r;
+	r.AddField<int32>("id").AddField<String>("name");
+	r.Append();
+	r["id"] = 42;
+	r["name"] = "auto";
+	EXPECT_EQ(r(0, "id").Get<int32>(), 42);
+	EXPECT_EQ(r(0, "name").Get<String>(), "auto");
+
+	// Adding a field after PhysicalLayout() while empty must re-layout safely.
+	RecordSet r2;
+	r2.AddField<int32>("a").PhysicalLayout();
+	r2.AddField<String>("b").AddField<bit>("flag");
+	r2.Append();
+	EXPECT_TRUE(r2(0, "a").IsNull());
+	EXPECT_TRUE(r2(0, "b").IsNull());
+	EXPECT_TRUE(r2(0, "flag").IsNull());
+	r2(0, "a") = 7;
+	r2(0, "b") = "safe";
+	r2(0, "flag") = true;
+	EXPECT_EQ(r2(0, "a").Get<int32>(), 7);
+	EXPECT_EQ(r2(0, "b").Get<String>(), "safe");
+	EXPECT_TRUE(r2(0, "flag").Get<bool>());
+}
+
+TEST(RecordSet, ConstAccessorsAndConstIterators)
+{
+	RecordSet r;
+	r.AddField<int32>("id").AddField<String>("label").PhysicalLayout();
+	r.Append();
+	r["id"] = 10;
+	r["label"] = "alpha";
+	r.Append();
+	r["id"] = 20;
+	r["label"] = "beta";
+
+	const RecordSet& cr = r;
+	EXPECT_EQ(cr(0, 0).Get<int32>(), 10);
+	EXPECT_EQ(cr(1, "label").Get<String>(), "beta");
+	EXPECT_EQ(cr.ConstRow(0)["label"].Get<String>(), "alpha");
+
+	int sum = 0;
+	for(const auto& row : cr)
+		sum += row[0].Get<int32>();
+	EXPECT_EQ(sum, 30);
+
+	auto cit = cr.cbegin();
+	EXPECT_EQ(cit->GetFieldCount(), 2);
+	EXPECT_EQ((*cit)[0].Get<int32>(), 10);
+	EXPECT_EQ((cit + 1)[0][1].Get<String>(), "beta");
+}
+
+TEST(RecordSet, GetOrTryGetAndBoolBitUnification)
+{
+	RecordSet r;
+	r.AddField<int32>("num").AddField<String>("text").AddField<bit>("b_bit").AddField<bool>("b_bool").PhysicalLayout();
+	r.Append();
+
+	EXPECT_EQ(r(0, "num").GetOr<int32>(99), 99);
+	EXPECT_EQ(r(0, "text").GetOr("fallback"), String("fallback"));
+	EXPECT_FALSE(r(0, "num").TryGet<int32>().has_value());
+	EXPECT_FALSE(r(0, "b_bit").TryGet<bool>().has_value());
+
+	r(0, "num") = 123;
+	r(0, "text") = "hello";
+	r(0, "b_bit") = true;
+	r(0, "b_bool") = false;
+
+	EXPECT_EQ(r(0, "num").GetOr<int32>(99), 123);
+	EXPECT_EQ(r(0, "text").GetOr("fallback"), String("hello"));
+	EXPECT_EQ(r(0, "num").TryGet<int32>(), 123);
+
+	// FT_BIT <-> FT_BOOL unified read/write.
+	EXPECT_TRUE(r(0, "b_bit").Get<bool>());
+	EXPECT_TRUE(r(0, "b_bit").Get<bit>());
+	EXPECT_FALSE(r(0, "b_bool").Get<bool>());
+	EXPECT_FALSE(r(0, "b_bool").Get<bit>());
+	r(0, "b_bit").Set(false);
+	EXPECT_FALSE(r(0, "b_bit").Get<bool>());
+
+	// Chained assignment returns FieldValue& and move-assigns Blob.
+	RecordSet rb;
+	rb.AddField<Blob>("data").PhysicalLayout();
+	rb.Append();
+	const char bytes[] = {1, 2, 3, 4};
+	Blob b(bytes, sizeof(bytes));
+	const char* origPtr = b.Bytes();
+	rb(0, "data").Set(std::move(b));
+	EXPECT_EQ(b.Bytes(), nullptr);
+	EXPECT_EQ(rb(0, "data").Get<Blob>().Bytes(), origPtr);
+	EXPECT_EQ(rb(0, "data").Get<Blob>().Length(), 4u);
+}
+
+TEST(RecordSet, CloneMaterializeWideSortAndManyColumns)
+{
+	RecordSet r;
+	r.SetName("wide");
+	// >8 columns triggers O(1) case-insensitive nameIndex map.
+	for(int c = 0; c < 12; ++c)
+		r.AddField<int32>(Format("col_%d", c));
+	r.AddField<String>("payload");
+	r.AddField<double>("pad0").AddField<double>("pad1").AddField<double>("pad2");
+	r.AddField<double>("pad3").AddField<double>("pad4").AddField<double>("pad5");
+	r.AddField<double>("pad6").AddField<double>("pad7").AddField<double>("pad8");
+	r.AddField<double>("pad9").AddField<double>("pad10").AddField<double>("pad11");
+	r.AddField<double>("pad12").AddField<double>("pad13").AddField<double>("pad14");
+	r.AddField<double>("pad15").AddField<double>("pad16").AddField<double>("pad17");
+	r.AddField<double>("pad18").AddField<double>("pad19").AddField<double>("pad20");
+	r.AddField<double>("pad21").AddField<double>("pad22").AddField<double>("pad23");
+	r.PhysicalLayout();
+	EXPECT_GT(r.RecordSize(), 256);
+	EXPECT_EQ(r.GetFieldIndex("COL_7"), 7);
+	EXPECT_EQ(r.GetFieldIndex("missing_col"), -1);
+
+	for(int i = 0; i < 40; ++i) {
+		r.Append();
+		r(i, "col_0") = (i * 17) % 40;
+		r(i, "payload") = String("row_") << ((i * 17) % 40);
+		r(i, "pad23") = double(i);
+	}
+
+	RecordSet copy = r.Clone();
+	ASSERT_EQ(copy.RecordCount(), 40);
+	EXPECT_STREQ(copy.GetName(), "wide");
+	// Exercise chunked DoSwapRecord on wide (>256 byte) rows.
+	RecordSet::DoSwapRecord(copy.begin(), copy.begin() + 1);
+	EXPECT_EQ(copy(0, "col_0").Get<int32>(), 17);
+	EXPECT_EQ(copy(1, "col_0").Get<int32>(), 0);
+	copy.Sort("col_0");
+	for(int i = 0; i < 40; ++i) {
+		EXPECT_EQ(copy(i, "col_0").Get<int32>(), i);
+		EXPECT_EQ(copy(i, "payload").Get<String>(), String("row_") << i);
+	}
+	// Original untouched after sorting clone.
+	EXPECT_EQ(r(1, "col_0").Get<int32>(), 17);
+
+	RecordView v(r);
+	v.Filter([](const RecordSet::Record& rec) { return rec["col_0"].Get<int32>() < 10; });
+	v.Sort("-col_0");
+	RecordSet mat = v.Materialize();
+	ASSERT_EQ(mat.RecordCount(), 10);
+	for(int i = 0; i < 10; ++i)
+		EXPECT_EQ(mat(i, "col_0").Get<int32>(), 9 - i);
+}
+
+TEST(TableCache, HardeningValidationAndRollback)
+{
+	RecordDef def;
+	def.Add<int32>("id").SetNullable(false);
+	def.Add<String>("name");
+	def.PhysicalLayout();
+
+	TableCache uninit;
+	EXPECT_THROW(uninit.Refresh(true), std::logic_error);
+	EXPECT_THROW(uninit.Init(std::move(RecordDef(def)), 0, -2), std::out_of_range);
+
+	TableCache cache;
+	cache.Init(def, "id");
+
+	// Throwing setter rolls back slot and index cleanly.
+	EXPECT_THROW(
+		cache.Upsert(10, [](RecordSet::Record) { throw std::runtime_error("boom"); }),
+		std::runtime_error);
+	EXPECT_EQ(cache.GetCount(), 0);
+	EXPECT_FALSE(cache.Contains(10));
+	EXPECT_EQ(cache.GetFreeSlotCount(), 1);
+
+	// Mismatched column type in ApplyDelta must throw std::invalid_argument.
+	RecordSet badDelta;
+	badDelta.AddField<int64>("id").AddField<String>("name").PhysicalLayout();
+	badDelta.Append();
+	badDelta(0, 0) = int64(1);
+	badDelta(0, 1) = "wrong_type";
+	EXPECT_THROW(cache.ApplyDelta(badDelta), std::invalid_argument);
+}
+
+TEST(RecordSetJson, RangeChecksPrettyAndEmptyColumns)
+{
+	String err;
+	RecordSet bad;
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"int8\"}],\"rows\":[[200]]}", &err));
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"uint8\"}],\"rows\":[[300]]}", &err));
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"int16\"}],\"rows\":[[40000]]}", &err));
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"uint16\"}],\"rows\":[[70000]]}", &err));
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[{\"name\":\"a\",\"type\":\"int32\"}],\"rows\":[[true]]}", &err));
+	EXPECT_FALSE(bad.FromJson("{\"columns\":[],\"rows\":[[]]}", &err));
+
+	DataSet ds;
+	EXPECT_TRUE(ds.IsEmpty());
+	RecordSet& t = ds.Add("items");
+	t.AddField<int32>("id").AddField<String>("name").PhysicalLayout();
+	t.Append();
+	t["id"] = 1;
+	t["name"] = "pretty \"test\"\nline2";
+	EXPECT_NE(ds.Find("ITEMS"), nullptr);
+	EXPECT_EQ(ds.Find("nope"), nullptr);
+
+	const DataSet& cds = ds;
+	EXPECT_NE(cds.Find("items"), nullptr);
+	int count = 0;
+	for(const auto& rs : cds) {
+		count += rs.RecordCount();
+	}
+	EXPECT_EQ(count, 1);
+
+	String pretty = ds.ToJson(true);
+	EXPECT_TRUE(pretty.Find('\n') >= 0);
+	DataSet parsed;
+	ASSERT_TRUE(parsed.FromJson(pretty, &err)) << ~err;
+	ASSERT_EQ(parsed.GetCount(), 1);
+	EXPECT_EQ(parsed["items"](0, "name").Get<String>(), "pretty \"test\"\nline2");
+}
+
+TEST(RecordSet, SqliteParamsAndErrorGuards)
+{
+	lz::sqlite::Connection db(":memory:");
+	EXPECT_TRUE(db.IsAlive());
+	EXPECT_FALSE(db.InTransaction());
+	db.ExecSQL("CREATE TABLE kv (id INTEGER PRIMARY KEY, label TEXT, amt REAL, active BOOL, dt TEXT)");
+
+	db.BeginTrans();
+	EXPECT_TRUE(db.InTransaction());
+	Vector<Value> p;
+	p.Add(int64(10));
+	p.Add(String("O'Brien"));
+	p.Add(12.5);
+	p.Add(true);
+	p.Add(Date(2026, 12, 31));
+	EXPECT_EQ(db.ExecParams("INSERT INTO kv VALUES(?,?,?,?,?)", p), 1);
+	db.CommitTrans();
+	EXPECT_FALSE(db.InTransaction());
+
+	EXPECT_TRUE(db.TableExists("kv"));
+	EXPECT_TRUE(db.TableHasColumn("kv", "label"));
+	EXPECT_FALSE(db.TableHasColumn("kv", "nope"));
+
+	Vector<Value> qp;
+	qp.Add(int64(10));
+	RecordSet r = db.OpenParams("SELECT id, label, amt, active, dt FROM kv WHERE id = ?", qp);
+	ASSERT_EQ(r.RecordCount(), 1);
+	EXPECT_EQ(r(0, "label").Get<String>(), "O'Brien");
+	EXPECT_DOUBLE_EQ(r(0, "amt").Get<double>(), 12.5);
+	EXPECT_TRUE(r(0, "active").Get<bool>());
+	EXPECT_EQ(r(0, "dt").Get<String>(), "2026-12-31");
+
+	RecordSet tryRs;
+	EXPECT_FALSE(db.TryOpen("SELECT * FROM missing_tbl", tryRs));
+	int aff = 0;
+	EXPECT_FALSE(db.TryExecSQL("INVALID SQL", aff));
+
+	// Null guards and unified std::exception errors.
+	RecordSet::Record emptyRec;
+	EXPECT_THROW(emptyRec["x"], std::out_of_range);
+	EXPECT_THROW(r[nullptr], std::out_of_range);
+	RecordDef extra;
+	extra.Add<int32>("z");
+	EXPECT_THROW(r.SetRecordDef(extra), std::logic_error);
+
+	RecordSet rd;
+	rd.AddField<Date>("d").AddField<Time>("t").PhysicalLayout();
+	rd.Append();
+	EXPECT_THROW(rd(0, "d").Set("not-a-date"), std::exception);
+	EXPECT_THROW(rd(0, "t").Set("not-a-time"), std::exception);
 }

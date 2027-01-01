@@ -1,37 +1,10 @@
-#include "../DataSet.h"
+#include "Util.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 
 BEGIN_NAMESPACE_LZ
-
-int TypeAlign(FieldTypeId fid)
-{
-	if(fid < FT_PCHAR) {
-		ASSERT(basic_types[fid].id == fid);
-		return basic_types[fid].align;
-	}
-	return 1;
-}
-
-int TypeSize(FieldTypeId fid)
-{
-	if(fid < FT_PCHAR) {
-		ASSERT(basic_types[fid].id == fid);
-		return basic_types[fid].size;
-	}
-	return 0;
-}
-
-const char* TypeName(FieldTypeId fid)
-{
-	if(fid < FT_PCHAR) {
-		ASSERT(basic_types[fid].id == fid);
-		return basic_types[fid].name;
-	}
-	return "unknown";
-}
 
 FieldTypeId ParseTypeName(const char* name)
 {
@@ -88,34 +61,8 @@ bool ParseBool(const char* input, bool& output)
 	return false;
 }
 
-void SetBit(void* start, size_t offset)
-{
-	auto* bytes = static_cast<unsigned char*>(start);
-	bytes[offset / 8] |= static_cast<unsigned char>(1u << (offset % 8));
-}
-
-void UnsetBit(void* start, size_t offset)
-{
-	auto* bytes = static_cast<unsigned char*>(start);
-	bytes[offset / 8] &= static_cast<unsigned char>(~(1u << (offset % 8)));
-}
-
-void SetBit(void* start, size_t offset, bool v)
-{
-	if(v)
-		SetBit(start, offset);
-	else
-		UnsetBit(start, offset);
-}
-
-bool GetBit(const void* start, size_t offset)
-{
-	const auto* bytes = static_cast<const unsigned char*>(start);
-	return (bytes[offset / 8] & static_cast<unsigned char>(1u << (offset % 8))) != 0;
-}
-
 template <class F>
-static int CompareFloat(F a, F b)
+static int CompareFloatVal(F a, F b) noexcept
 {
 	bool na = std::isnan(a), nb = std::isnan(b);
 	if(na != nb)
@@ -127,7 +74,7 @@ static int CompareFloat(F a, F b)
 
 int compare(FieldTypeId fid, const void* lhs, const void* rhs)
 {
-#define CASE(ftype, type)                                                                      \
+#define LZ_CMP_CASE(ftype, type)                                                               \
 	case ftype:                                                                                \
 		return *static_cast<const type*>(lhs) < *static_cast<const type*>(rhs)                 \
 		           ? -1                                                                        \
@@ -136,27 +83,27 @@ int compare(FieldTypeId fid, const void* lhs, const void* rhs)
 	switch(fid) {
 	case FT_BIT:
 		return static_cast<int>(PtrToInt(lhs) - PtrToInt(rhs));
-	CASE(FT_BOOL, bool);
-	CASE(FT_INT8, int8);
-	CASE(FT_INT16, int16);
-	CASE(FT_INT32, int32);
-	CASE(FT_INT64, int64);
-	CASE(FT_UINT8, uint8);
-	CASE(FT_UINT16, uint16);
-	CASE(FT_UINT32, uint32);
-	CASE(FT_UINT64, uint64);
+	LZ_CMP_CASE(FT_BOOL, bool);
+	LZ_CMP_CASE(FT_INT8, int8);
+	LZ_CMP_CASE(FT_INT16, int16);
+	LZ_CMP_CASE(FT_INT32, int32);
+	LZ_CMP_CASE(FT_INT64, int64);
+	LZ_CMP_CASE(FT_UINT8, uint8);
+	LZ_CMP_CASE(FT_UINT16, uint16);
+	LZ_CMP_CASE(FT_UINT32, uint32);
+	LZ_CMP_CASE(FT_UINT64, uint64);
 	case FT_FLOAT:
-		return CompareFloat(*static_cast<const float*>(lhs), *static_cast<const float*>(rhs));
+		return CompareFloatVal(*static_cast<const float*>(lhs), *static_cast<const float*>(rhs));
 	case FT_DOUBLE:
-		return CompareFloat(*static_cast<const double*>(lhs), *static_cast<const double*>(rhs));
-	CASE(FT_STRING, String);
-	CASE(FT_DATE, Date);
-	CASE(FT_TIME, Time);
+		return CompareFloatVal(*static_cast<const double*>(lhs), *static_cast<const double*>(rhs));
+	LZ_CMP_CASE(FT_STRING, String);
+	LZ_CMP_CASE(FT_DATE, Date);
+	LZ_CMP_CASE(FT_TIME, Time);
 	default:
 		break;
 	}
 	return 0;
-#undef CASE
+#undef LZ_CMP_CASE
 }
 
 String sql_quote(const char* s)
@@ -187,9 +134,8 @@ String sql_like(const char* s)
 	while(*s != '\0') {
 		if(*s == '\'')
 			t << "''";
-		else if(*s == '\\' || *s == '%' || *s == '_') {
+		else if(*s == '\\' || *s == '%' || *s == '_')
 			t << '\\' << *s;
-		}
 		else
 			t << *s;
 		++s;
@@ -412,23 +358,21 @@ String SqlQuoteIdentifier(const char* s)
 		"XMLVALIDATE", "YEAR", "YES", "ZONE"
 	};
 
-	bool normal = true;
-	for(const char* p = s; *p != '\0'; ++p) {
-		unsigned char c = static_cast<unsigned char>(*p);
-		if((c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') &&
-		   c != '_' && c != '$') {
-			normal = false;
-			break;
+	bool normal = !(*s >= '0' && *s <= '9');
+	if(normal) {
+		for(const char* p = s; *p != '\0'; ++p) {
+			unsigned char c = static_cast<unsigned char>(*p);
+			if((c < '0' || c > '9') && (c < 'a' || c > 'z') && c != '_' && c != '$') {
+				normal = false;
+				break;
+			}
 		}
 	}
-	if((*s >= '0' && *s <= '9') || Upp::ToLower(String(s)) != s)
-		normal = false;
 	if(normal) {
 		constexpr size_t n = std::size(keywords);
 		const char* const* q = std::lower_bound(
 			keywords, keywords + n, s,
-			[](const char* a, const char* b) { return StrICmp(a, b) < 0; }
-		);
+			[](const char* a, const char* b) { return StrICmp(a, b) < 0; });
 		if(q < keywords + n && StrICmp(*q, s) == 0)
 			normal = false;
 	}

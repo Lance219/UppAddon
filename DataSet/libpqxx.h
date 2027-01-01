@@ -22,7 +22,7 @@ private:
 		friend class Connection;
 
 	public:
-		Result(PGresult* r = nullptr)
+		Result(PGresult* r = nullptr) noexcept
 			: _res(r)
 		{
 		}
@@ -45,18 +45,18 @@ private:
 		Result(const Result&) = delete;
 		Result& operator=(const Result&) = delete;
 
-		void Clear();
-		int Status();
-		int FieldCount() const;
-		char* FieldName(int field_index) const;
-		int FieldNumber(const char* fieldName) const;
-		int FieldIndex(const char* fieldName) const;
-		int RowsAffected();
-		int N() const { return FieldCount(); }
-		int RecordCount() const;
-		int M() const { return RecordCount(); }
-		char* GetValue(int row, int col) const;
-		char* operator()(int row, int col) const { return GetValue(row, col); }
+		void Clear() noexcept;
+		int Status() const noexcept;
+		int FieldCount() const noexcept;
+		char* FieldName(int field_index) const noexcept;
+		int FieldNumber(const char* fieldName) const noexcept;
+		int FieldIndex(const char* fieldName) const noexcept;
+		int RowsAffected() const noexcept;
+		int N() const noexcept { return FieldCount(); }
+		int RecordCount() const noexcept;
+		int M() const noexcept { return RecordCount(); }
+		char* GetValue(int row, int col) const noexcept;
+		char* operator()(int row, int col) const noexcept { return GetValue(row, col); }
 		char* operator()(int row, const char* fldName) const { return GetValue(row, fldName); }
 
 		char* GetValue(int row, const char* fieldName) const
@@ -67,7 +67,7 @@ private:
 			return GetValue(row, col);
 		}
 
-		bool IsNull(int row, int col) const;
+		bool IsNull(int row, int col) const noexcept;
 
 		bool IsNull(int row, const char* fieldName) const
 		{
@@ -78,7 +78,7 @@ private:
 		}
 
 	private:
-		void Set(PGresult* res)
+		void Set(PGresult* res) noexcept
 		{
 			Clear();
 			_res = res;
@@ -87,8 +87,8 @@ private:
 		operator RecordSet() const;
 		void AssignTo(RecordSet& rs) const;
 
-		PGresult* GetRes() { return _res; }
-		const PGresult* GetRes() const { return _res; }
+		PGresult* GetRes() noexcept { return _res; }
+		const PGresult* GetRes() const noexcept { return _res; }
 
 		PGresult* _res = nullptr;
 	};
@@ -130,7 +130,7 @@ public:
 	bool TryOpen(const char* sql, RecordSet& r) const;
 	bool TryExecSQL(const char* sql, int& rowsAffected);
 
-	const char* ErrorMessage() const;
+	const char* ErrorMessage() const noexcept;
 
 	Oid lo_import(const char* filename);
 	Oid lo_upload_file(const char* fn);
@@ -147,15 +147,15 @@ public:
 	void BeginTrans();
 	void CommitTrans();
 	void RollBack();
-	bool IsAlive() const;
-	bool InTransaction() const;
+	bool IsAlive() const noexcept;
+	bool InTransaction() const noexcept;
 
 	Upp::String EscapeLiteral(const char* str);
-	const char* DatabaseName() const;
-	const char* User() const;
-	const char* Password() const;
-	const char* Host() const;
-	const char* Port() const;
+	const char* DatabaseName() const noexcept;
+	const char* User() const noexcept;
+	const char* Password() const noexcept;
+	const char* Host() const noexcept;
+	const char* Port() const noexcept;
 
 	bool SendQuery(const char* command);
 	Result GetResult();
@@ -182,5 +182,5 @@ private:
 	void Exec(const char* sql, Result& r) const { r = Exec(sql); }
 };
 
-}
+} // namespace pg
 END_NAMESPACE

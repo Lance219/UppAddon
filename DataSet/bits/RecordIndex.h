@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RecordSet.h"
+
+BEGIN_NAMESPACE_LZ
+
 // Lightweight non-intrusive key -> row/slot index over a RecordSet.
 class RecordIndex {
 public:
@@ -33,7 +37,7 @@ public:
 		const int count = rset->RecordCount();
 		map.Reserve(count);
 		for(int row = 0; row < count; ++row) {
-			FieldDef::FieldValue fv = const_cast<RecordSet&>(*rset)(size_t(row), size_t(keyCol));
+			const FieldDef::ConstFieldValue fv = (*rset)(size_t(row), size_t(keyCol));
 			if(fv.IsNull())
 				continue;
 			Value key;
@@ -76,3 +80,5 @@ private:
 	int keyCol = -1;
 	Upp::VectorMap<Value, int> map;
 };
+
+END_NAMESPACE

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RecordSet.h"
+
+BEGIN_NAMESPACE_LZ
+
 // Non-destructive sort/filter view over a RecordSet.
 // Sorting and filtering only reorder/prune integer row indices; the underlying
 // RecordSet storage and insertion order are never modified.
@@ -15,6 +19,12 @@ public:
 		Reset();
 	}
 
+	void Bind(const RecordSet& rs, Vector<int>&& slotIds) noexcept
+	{
+		rset = &rs;
+		rows = std::move(slotIds);
+	}
+
 	void Reset()
 	{
 		rows.Clear();
@@ -26,7 +36,7 @@ public:
 			rows[i] = i;
 	}
 
-	void SetRows(Vector<int>&& slotIds) { rows = std::move(slotIds); }
+	void SetRows(Vector<int>&& slotIds) noexcept { rows = std::move(slotIds); }
 
 	const Vector<int>& GetRows() const noexcept { return rows; }
 
@@ -47,17 +57,23 @@ public:
 		return (*rset)[GetRowIndex(viewPos)];
 	}
 
+	RecordSet::ConstRecord ConstRow(int viewPos) const
+	{
+		if(!rset)
+			throw std::logic_error("RecordView is not bound to a RecordSet");
+		return rset->ConstRow(GetRowIndex(viewPos));
+	}
+
 	void Sort(const Vector<int>& by)
 	{
 		if(!rset)
 			throw std::logic_error("RecordView is not bound to a RecordSet");
-		for(int key : by)
-			if(key == 0 || key > rset->GetFieldCount() || key < -rset->GetFieldCount())
-				throw std::out_of_range("Sort fields are one-based");
-		if(by.IsEmpty() || rows.GetCount() < 2)
+		Vector<RecordSet::SortKey> keys = rset->ResolveSortKeys(by);
+		if(keys.IsEmpty() || rows.GetCount() < 2)
 			return;
 		Upp::Sort(rows, [&](int a, int b) {
-			return RecordSet::CompareRecords((*rset)[a], (*rset)[b], by) < 0;
+			return RecordSet::CompareRowsRaw(rset->GetRowBase(size_t(a)),
+			                                 rset->GetRowBase(size_t(b)), keys) < 0;
 		});
 	}
 
@@ -89,9 +105,33 @@ public:
 		Filter(std::forward<Pred>(pred));
 	}
 
+	// Materializes the current filtered/sorted view into a standalone RecordSet copy.
+	RecordSet Materialize() const
+	{
+		if(!rset)
+			throw std::logic_error("RecordView is not bound to a RecordSet");
+		RecordDef defCopy(rset->GetRecordDef());
+		if(defCopy.IsLayoutDirty() && defCopy.GetFieldCount() > 0)
+			defCopy.PhysicalLayout();
+		RecordSet out(std::move(defCopy));
+		out.SetName(rset->GetName());
+		const int n = rows.GetCount();
+		if(n > 0) {
+			out.Reserve(size_t(n));
+			for(int i = 0; i < n; ++i) {
+				out.AppendRecord();
+				out.CopyRowFrom(i, rset->ConstRow(rows[i]));
+			}
+			out.First();
+		}
+		return out;
+	}
+
 	void Clear() { rows.Clear(); }
 
 private:
 	const RecordSet* rset = nullptr;
 	Vector<int> rows;
 };
+
+END_NAMESPACE

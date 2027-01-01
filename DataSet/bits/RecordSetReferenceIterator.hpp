@@ -1,134 +1,180 @@
-class RecordSet::Record // act as the reference class
-{
-		friend class Iterator;
-		friend class RecordSet;
+// Lightweight row proxy over a RecordSet slot.
+template <bool IsConst>
+class RecordSet::BasicRecord {
+	template <bool>
+	friend class BasicIterator;
+	template <bool>
+	friend class BasicRecord;
+	friend class RecordSet;
 
-	public:
-	Record() = default;
-		Record ( const RecordDef* rdef, void * base ) : rdef ( rdef ), base ( base ) {}
-
-		Record(const Record&) = default;
-		Record& operator=(const Record&) = default;
-
-		FieldValue operator[] ( int fieldIndex )
-		{
-			if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
-				throw std::out_of_range("Invalid field index");
-			return FieldValue ( &rdef->GetFieldDef ( fieldIndex ), base );
-		}
-
-		const FieldValue operator[] ( int fieldIndex ) const
-		{
-			if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
-				throw std::out_of_range("Invalid field index");
-			return FieldValue ( &rdef->GetFieldDef ( fieldIndex ), base );
-		}
-
-		FieldValue operator[] ( char * fieldName )
-		{
-			return ( *this ) [ rdef->GetFieldIndex ( const_cast<const char*> ( fieldName ) ) ];
-		}
-
-		const FieldValue operator[] ( char * fieldName ) const
-		{
-			return ( *this ) [ rdef->GetFieldIndex ( const_cast<const char*> ( fieldName ) ) ];
-		}
-
-		FieldValue operator[] ( const char * fieldName )
-		{
-			return ( *this ) [ rdef->GetFieldIndex ( fieldName ) ];
-		}
-
-		const FieldValue operator[] ( const char * fieldName ) const
-		{
-			return ( *this ) [ rdef->GetFieldIndex ( fieldName ) ];
-		}
-
-		String ToString() const
-		{
-			String s;
-
-			if ( rdef != nullptr )
-				for ( int i = 0; i < rdef->GetFieldCount();++i )
-					s << ( *this ) [i] << ',';
-
-			return s;
-		}
-
-	protected:
-		const RecordDef* rdef = nullptr;
-		void  * base = nullptr;
-};
-
-
-class RecordSet::Iterator
-{
 public:
-	using value_type = RecordSet::Record;
-	using difference_type = std::ptrdiff_t;
-	using pointer = value_type*;
-	using reference = value_type&;
-	using iterator_category = std::random_access_iterator_tag;
-	
-	Iterator(const RecordSet* rset, int index) : rset(rset), index(index)
+	using BasePtr = std::conditional_t<IsConst, const void*, void*>;
+	using ValueProxy = std::conditional_t<IsConst, ConstFieldValue, FieldValue>;
+
+	BasicRecord() noexcept = default;
+	BasicRecord(const RecordDef* rdef, BasePtr base) noexcept
+		: rdef(rdef)
+		, base(base)
 	{
-		SyncRow();
 	}
 
-	reference operator*() { SyncRow(); return row; }
-	const Record& operator*() const { SyncRow(); return row; }
-	pointer operator->() { SyncRow(); return &row; }
-	const Record* operator->() const { SyncRow(); return &row; }
+	BasicRecord(const BasicRecord&) noexcept = default;
+	BasicRecord& operator=(const BasicRecord&) noexcept = default;
 
-	// Indexing a proxy iterator must not advance it or return a reference to
-	// a temporary iterator's record.
-	Record operator[](difference_type n) const { return *(*this + n); }
+	// Implicit mutable Record -> ConstRecord conversion
+	BasicRecord(const BasicRecord<false>& rhs) noexcept
+		requires IsConst
+		: rdef(rhs.rdef)
+		, base(rhs.base)
+	{
+	}
 
-	Iterator& operator++() { return *this += 1; }
-	Iterator& operator--() { return *this -= 1; }
-	Iterator operator++(int) { Iterator old(*this); ++*this; return old; }
-	Iterator operator--(int) { Iterator old(*this); --*this; return old; }
+	FieldValue operator[](int fieldIndex)
+		requires (!IsConst)
+	{
+		if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
+			throw std::out_of_range("Invalid field index");
+		return FieldValue(&rdef->GetFieldDef(fieldIndex), base);
+	}
 
-	Iterator& operator+=(difference_type n)
+	ConstFieldValue operator[](int fieldIndex) const
+	{
+		if(!rdef || !base || fieldIndex < 0 || fieldIndex >= rdef->GetFieldCount())
+			throw std::out_of_range("Invalid field index");
+		return ConstFieldValue(&rdef->GetFieldDef(fieldIndex), base);
+	}
+
+	FieldValue operator[](const char* fieldName)
+		requires (!IsConst)
+	{
+		if(!rdef || !base)
+			throw std::out_of_range("Invalid record");
+		return (*this)[rdef->GetFieldIndex(fieldName)];
+	}
+
+	ConstFieldValue operator[](const char* fieldName) const
+	{
+		if(!rdef || !base)
+			throw std::out_of_range("Invalid record");
+		return (*this)[rdef->GetFieldIndex(fieldName)];
+	}
+
+	int GetFieldCount() const noexcept { return rdef ? rdef->GetFieldCount() : 0; }
+	bool IsValid() const noexcept { return rdef != nullptr && base != nullptr; }
+
+	String ToString() const
+	{
+		String s;
+		if(rdef && base) {
+			const int fc = rdef->GetFieldCount();
+			for(int i = 0; i < fc; ++i)
+				s << (*this)[i] << ',';
+		}
+		return s;
+	}
+
+protected:
+	const RecordDef* rdef = nullptr;
+	BasePtr base = nullptr;
+};
+
+template <bool IsConst>
+class RecordSet::BasicIterator {
+	template <bool>
+	friend class BasicIterator;
+	friend class RecordSet;
+
+public:
+	using value_type = BasicRecord<IsConst>;
+	using difference_type = std::ptrdiff_t;
+	using reference = value_type;
+	using iterator_category = std::random_access_iterator_tag;
+
+	struct ArrowProxy {
+		value_type rec;
+		value_type* operator->() noexcept { return &rec; }
+		const value_type* operator->() const noexcept { return &rec; }
+	};
+	using pointer = ArrowProxy;
+
+	BasicIterator() noexcept = default;
+	BasicIterator(const RecordSet* rset, int index) noexcept
+		: rset(rset)
+		, index(index)
+	{
+	}
+	BasicIterator(const BasicIterator&) noexcept = default;
+	BasicIterator& operator=(const BasicIterator&) noexcept = default;
+
+	// Implicit mutable Iterator -> ConstIterator conversion
+	BasicIterator(const BasicIterator<false>& rhs) noexcept
+		requires IsConst
+		: rset(rhs.rset)
+		, index(rhs.index)
+	{
+	}
+
+	value_type operator*() const noexcept { return MakeRecord(index); }
+	ArrowProxy operator->() const noexcept { return ArrowProxy{MakeRecord(index)}; }
+	value_type operator[](difference_type n) const noexcept { return MakeRecord(index + int(n)); }
+
+	BasicIterator& operator++() noexcept { return *this += 1; }
+	BasicIterator& operator--() noexcept { return *this -= 1; }
+	BasicIterator operator++(int) noexcept
+	{
+		BasicIterator old(*this);
+		++*this;
+		return old;
+	}
+	BasicIterator operator--(int) noexcept
+	{
+		BasicIterator old(*this);
+		--*this;
+		return old;
+	}
+
+	BasicIterator& operator+=(difference_type n) noexcept
 	{
 		index += int(n);
 		return *this;
 	}
-	Iterator& operator-=(difference_type n) { return *this += -n; }
-	Iterator operator+(difference_type n) const { Iterator i(*this); return i += n; }
-	Iterator operator-(difference_type n) const { return *this + (-n); }
-	friend Iterator operator+(difference_type n, Iterator i) { return i += n; }
+	BasicIterator& operator-=(difference_type n) noexcept { return *this += -n; }
+	BasicIterator operator+(difference_type n) const noexcept
+	{
+		BasicIterator i(*this);
+		return i += n;
+	}
+	BasicIterator operator-(difference_type n) const noexcept { return *this + (-n); }
+	friend BasicIterator operator+(difference_type n, BasicIterator i) noexcept { return i += n; }
 
-	difference_type operator-(const Iterator& other) const
+	difference_type operator-(const BasicIterator& other) const noexcept
 	{
 		ASSERT(rset == other.rset);
 		return difference_type(index) - difference_type(other.index);
 	}
-	std::strong_ordering operator<=>(const Iterator& rhs) const
+	std::strong_ordering operator<=>(const BasicIterator& rhs) const noexcept
 	{
 		ASSERT(rset == rhs.rset);
 		return index <=> rhs.index;
 	}
-	bool operator==(const Iterator& rhs) const
+	bool operator==(const BasicIterator& rhs) const noexcept
 	{
 		return rset == rhs.rset && index == rhs.index;
 	}
 
 private:
-	void SyncRow() const
+	value_type MakeRecord(int rowIdx) const noexcept
 	{
-		if(rset && index >= 0 && index < rset->RecordCount()) {
-			row.rdef = &rset->GetRecordDef();
-			row.base = const_cast<char*>(rset->GetRowBase(size_t(index)));
+		if(rset && rowIdx >= 0 && rowIdx < rset->RecordCount()) {
+			const char* ptr = rset->GetRowBase(size_t(rowIdx));
+			if constexpr(IsConst)
+				return value_type(&rset->GetRecordDef(), ptr);
+			else
+				return value_type(&rset->GetRecordDef(), const_cast<char*>(ptr));
 		}
-		else {
-			row.rdef = rset ? &rset->GetRecordDef() : nullptr;
-			row.base = nullptr;
-		}
+		return value_type(rset ? &rset->GetRecordDef() : nullptr, nullptr);
 	}
 
 	const RecordSet* rset = nullptr;
 	int index = 0;
-	mutable Record row;
-	friend class RecordSet;
 };

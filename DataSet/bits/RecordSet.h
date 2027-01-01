@@ -1,471 +1,365 @@
+#pragma once
 
 #include "FieldValue.h"
+#include "RecordDef.h"
 
-class RecordSet
-{
-	public:
-		class RecordSetNField; // for method chaining.
-		class Iterator;
-		class Record;
-		using FieldValue = FieldDef::FieldValue;
+BEGIN_NAMESPACE_LZ
 
-		RecordSet()
-				: recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
-		{
-			name[0] = '\0';
-		}
+class RecordSet {
+public:
+	class RecordSetNField;
 
-		RecordSet ( RecordDef && recordDef )
-				: recordDef ( std::move ( recordDef ) ),
-				recordCount ( 0 ), capacity ( 0 ), curRecord ( 0 )
-		{
-			name[0] = '\0';
-		}
+	template <bool IsConst>
+	class BasicRecord;
+	using Record = BasicRecord<false>;
+	using ConstRecord = BasicRecord<true>;
 
-		RecordSet(RecordSet&& rs) noexcept
-			: recordDef(std::move(rs.recordDef)), chunks(std::move(rs.chunks)),
-			  recordCount(rs.recordCount), capacity(rs.capacity), curRecord(rs.curRecord)
-		{
+	template <bool IsConst>
+	class BasicIterator;
+	using Iterator = BasicIterator<false>;
+	using ConstIterator = BasicIterator<true>;
+
+	using FieldValue = FieldDef::FieldValue;
+	using ConstFieldValue = FieldDef::ConstFieldValue;
+
+	struct SortKey : Moveable<SortKey> {
+		const FieldDef* def;
+		int dir; // +1 ascending, -1 descending
+	};
+
+	RecordSet() noexcept
+		: recordCount(0)
+		, capacity(0)
+		, curRecord(0)
+	{
+		name[0] = '\0';
+	}
+
+	explicit RecordSet(RecordDef&& recordDef) noexcept
+		: recordDef(std::move(recordDef))
+		, recordCount(0)
+		, capacity(0)
+		, curRecord(0)
+	{
+		name[0] = '\0';
+	}
+
+	RecordSet(RecordSet&& rs) noexcept
+		: recordDef(std::move(rs.recordDef))
+		, chunks(std::move(rs.chunks))
+		, recordCount(rs.recordCount)
+		, capacity(rs.capacity)
+		, curRecord(rs.curRecord)
+	{
+		SetName(rs.GetName());
+		rs.chunks.Clear();
+		rs.recordCount = rs.capacity = rs.curRecord = 0;
+		rs.name[0] = '\0';
+	}
+
+	RecordSet& operator=(RecordSet&& rs) noexcept
+	{
+		if(this != &rs) {
+			DestroyRows(0, recordCount);
+			FreeChunks();
+			recordDef = std::move(rs.recordDef);
+			chunks = std::move(rs.chunks);
+			recordCount = rs.recordCount;
+			capacity = rs.capacity;
+			curRecord = rs.curRecord;
 			SetName(rs.GetName());
 			rs.chunks.Clear();
 			rs.recordCount = rs.capacity = rs.curRecord = 0;
-			rs.name[0] = 0;
+			rs.name[0] = '\0';
 		}
+		return *this;
+	}
 
-		RecordSet& operator=(RecordSet&& rs) noexcept
-		{
-			if(this != &rs) {
-				DestroyRows(0, recordCount);
-				FreeChunks();
-				recordDef = std::move(rs.recordDef);
-				chunks = std::move(rs.chunks);
-				recordCount = rs.recordCount;
-				capacity = rs.capacity;
-				curRecord = rs.curRecord;
-				SetName(rs.GetName());
-				rs.chunks.Clear();
-				rs.recordCount = rs.capacity = rs.curRecord = 0;
-				rs.name[0] = '\0';
-			}
-			return *this;
-		}
+	~RecordSet();
 
-		RecordSet& SetName(const char *s)
-		{
-			if(s != name)
-				snprintf(name, sizeof(name), "%.*s", int(max_name_len), s ? s : "");
-			return *this;
-		}
+	RecordSet Clone() const;
 
-		const char * GetName() const
-		{
-			return name;
-		}
+	RecordSet& SetName(const char* s) noexcept
+	{
+		if(s != name)
+			std::snprintf(name, sizeof(name), "%.*s", int(max_name_len), s ? s : "");
+		return *this;
+	}
 
-		const char * GetRowBase ( size_t row ) const
-		{
-			const size_t ci = row >> rows_per_chunk_shift;
-			if(ci >= size_t(chunks.GetCount()))
-				return nullptr;
-			return chunks[int(ci)] + (row & rows_per_chunk_mask) * size_t(RecordSize());
-		}
+	const char* GetName() const noexcept { return name; }
 
-		auto GetFieldIndex(const char * fldName)const
-		{
-			return recordDef.GetFieldIndex(fldName);
-		}
+	const char* GetRowBase(size_t row) const noexcept
+	{
+		const size_t ci = row >> rows_per_chunk_shift;
+		if(ci >= size_t(chunks.GetCount()))
+			return nullptr;
+		return chunks[int(ci)] + (row & rows_per_chunk_mask) * size_t(RecordSize());
+	}
 
-		auto GetFieldCount() const
-		{
-			return recordDef.GetFieldCount();
-		}
+	int GetFieldIndex(const char* fldName) const { return recordDef.GetFieldIndex(fldName); }
+	int GetFieldCount() const noexcept { return recordDef.GetFieldCount(); }
+	const RecordDef& GetRecordDef() const noexcept { return recordDef; }
 
-		String ToString() const
-		{
-			String s;
+	String ToString() const;
+	Upp::Value ToJsonValue() const;
+	String ToJson(bool pretty = false) const;
+	bool FromJsonValue(const Upp::Value& v, String* err = nullptr);
+	bool FromJson(const String& json, String* err = nullptr);
 
-			if ( recordDef.GetFieldCount() == 0 )
-				return s;
-			
-			s << GetName() <<"\n";
+	void Clear();
 
-			for ( int i = 0; i < GetFieldCount(); ++i )
-			{
-				if ( i != 0 )
-					s << '\t';
+	RecordSet& SetRecordDef(const RecordDef& rdf);
+	RecordSet& SetRecordDef(RecordDef&& rdf);
+	RecordSet& AppendRecordDef(const RecordDef& rdf);
+	RecordSet& Reserve(size_t count);
 
-				s << recordDef.GetFieldDef ( i ).GetFieldName() << '('
-				<< TypeName ( recordDef.GetFieldDef ( i ).GetFieldType() ) << ')';
-			}
+	template <class T>
+	RecordSetNField AddField(const char* fieldname, bool nullable = true);
+	RecordSetNField AddField(const char* fieldname, FieldTypeId id, bool nullable = true);
 
-			s << "\n---------------------------------\n";
+	RecordSet& PhysicalLayout()
+	{
+		if(recordCount)
+			throw std::logic_error("Cannot change a populated record layout");
+		ResetEmptyStorage();
+		recordDef.PhysicalLayout();
+		return *this;
+	}
 
-			for ( int i = 0; i < RecordCount(); ++i )
-			{
-				for ( int j = 0; j < recordDef.GetFieldCount(); ++j )
-				{
-					String t;
+	Iterator begin() noexcept;
+	Iterator end() noexcept;
+	ConstIterator begin() const noexcept;
+	ConstIterator end() const noexcept;
+	ConstIterator cbegin() const noexcept;
+	ConstIterator cend() const noexcept;
 
-					if ( j != 0 )
-						s << '\t';
+	// Legacy accessors returning Iterator even on const RecordSet for downstream compatibility.
+	Iterator Begin() const noexcept;
+	Iterator End() const noexcept;
 
-					s << const_cast<RecordSet&> ( *this ) ( i, j ).Get ( t );
-				}
+	void Sort(const Vector<int>& fields);
+	void Sort(const char* sortby) { Sort(ParseSortBy(sortby)); }
 
-				s << '\n';
-			}
+	RecordSet& Erase(int i);
+	RecordSet& Erase(int i, int j);
+	RecordSet& Erase(const Vector<int>& i);
+	RecordSet& EraseAll();
 
-			return s;
-		}
+	// Positions cursor to the newly appended row.
+	RecordSet& Append() { return AppendRecord(); }
+	RecordSet& AppendRecord();
 
-		Upp::Value ToJsonValue() const;
-		String     ToJson(bool pretty = false) const;
-		bool       FromJsonValue(const Upp::Value& v, String* err = nullptr);
-		bool       FromJson(const String& json, String* err = nullptr);
+	void First() noexcept { curRecord = 0; }
+	void Last() noexcept { curRecord = recordCount ? recordCount - 1 : 0; }
+	void Next() noexcept
+	{
+		if(!Eof()) [[likely]]
+			++curRecord;
+	}
+	void Prev() noexcept
+	{
+		if(!Bof()) [[likely]]
+			--curRecord;
+	}
+	void Goto(int recNo) noexcept
+	{
+		if(recNo > recordCount) [[unlikely]]
+			recNo = recordCount;
+		curRecord = recNo < -1 ? -1 : recNo;
+	}
 
-		void Clear();
+	bool Eof() const noexcept { return curRecord >= recordCount; }
+	bool Bof() const noexcept { return curRecord == -1; }
+	bool IsEmpty() const noexcept { return recordCount == 0; }
 
-		~RecordSet();
+	int RecordCount() const noexcept { return recordCount; }
+	int RecordNo() const noexcept { return curRecord; }
+	int RecordSize() const noexcept { return recordDef.GetRecordSize(); }
+	int GetCount() const noexcept { return recordCount; }
+	int GetCapacity() const noexcept { return capacity; }
+	int GetChunkCount() const noexcept { return chunks.GetCount(); }
 
-		const RecordDef& GetRecordDef() const
-		{
-			return recordDef;
-		}
+	// Explicit named accessors
+	Record Row(int i);
+	const Record operator[](int i) const;
+	ConstRecord ConstRow(int i) const;
+	Record operator[](int i);
 
-		RecordSet& SetRecordDef ( const RecordDef& rdf );
-		RecordSet& SetRecordDef ( RecordDef && rdf );
-		RecordSet& AppendRecordDef ( const RecordDef& rdf );
-		RecordSet& Reserve ( size_t count );
+	FieldValue At(int row, int col) { return (*this)(size_t(row), size_t(col)); }
+	ConstFieldValue At(int row, int col) const { return (*this)(size_t(row), size_t(col)); }
 
+	FieldValue operator()(int fieldIndex) { return (*this)(curRecord, fieldIndex); }
+	ConstFieldValue operator()(int fieldIndex) const { return (*this)(curRecord, fieldIndex); }
 
-		template <class T>
-		RecordSetNField AddField ( const char * fieldname );
+	FieldValue operator[](const char* fieldName)
+	{
+		if(int i = GetFieldIndex(fieldName); i != -1) [[likely]]
+			return (*this)(i);
+		char msg[128];
+		std::snprintf(msg, sizeof(msg), "{%s} not present in the RecordDef",
+		              fieldName ? fieldName : "<null>");
+		throw std::out_of_range(msg);
+	}
 
-		RecordSetNField AddField ( const char * fieldname, FieldTypeId id );
+	ConstFieldValue operator[](const char* fieldName) const
+	{
+		if(int i = GetFieldIndex(fieldName); i != -1) [[likely]]
+			return (*this)(i);
+		char msg[128];
+		std::snprintf(msg, sizeof(msg), "{%s} not present in the RecordDef",
+		              fieldName ? fieldName : "<null>");
+		throw std::out_of_range(msg);
+	}
 
-		RecordSet& PhysicalLayout()
-		{
-			if(recordCount)
-				throw std::logic_error("Cannot change a populated record layout");
-			ResetEmptyStorage();
-			recordDef.PhysicalLayout();
-			return *this;
-		}
+	FieldValue operator()(const char* fieldName) { return (*this)[fieldName]; }
+	ConstFieldValue operator()(const char* fieldName) const { return (*this)[fieldName]; }
 
-		Iterator begin() const;
-		Iterator Begin() const;
-		Iterator end() const;
-		Iterator End() const;
+	FieldValue operator()(size_t row, size_t col)
+	{
+		if(row >= size_t(recordCount) || col >= size_t(GetFieldCount()))
+			throw std::out_of_range("Invalid record or field index");
+		return FieldValue(&recordDef.GetFieldDef(int(col)), GetRowBaseMutable(row));
+	}
 
-		void Sort ( const Vector<int>& fields );
-		void Sort ( const char * sortby)
-		{
-			Sort(ParseSortBy(sortby));
-		}
-//		template <typename...Ts>
-//		void Sort(Ts... args)
-//		{
-//			Vector<int> by;
-//			if constexpr(sizeof...(args)>=1){
-//				GetSortBy(by, std::forward<Ts>(args)...);
-//			}
-//			Sort(by);
-//		}
+	ConstFieldValue operator()(size_t row, size_t col) const
+	{
+		if(row >= size_t(recordCount) || col >= size_t(GetFieldCount()))
+			throw std::out_of_range("Invalid record or field index");
+		return ConstFieldValue(&recordDef.GetFieldDef(int(col)), GetRowBase(row));
+	}
 
-		RecordSet& Erase ( int i );
-		RecordSet& Erase ( int i, int j );
-		RecordSet& Erase ( const Vector<int>& i );
-		RecordSet& EraseAll();
+	FieldValue operator()(size_t row, int col) { return (*this)(row, size_t(col)); }
+	ConstFieldValue operator()(size_t row, int col) const { return (*this)(row, size_t(col)); }
 
-		// will position cursor to the newly appended row so
-		// that it can be modified conveniently
-		//
-		RecordSet& Append()
-		{
-			return AppendRecord();
-		}
+	FieldValue operator()(int row, int col) { return (*this)(size_t(row), size_t(col)); }
+	ConstFieldValue operator()(int row, int col) const
+	{
+		return (*this)(size_t(row), size_t(col));
+	}
 
-		RecordSet& AppendRecord();
+	FieldValue operator()(size_t row, const char* fldname)
+	{
+		int col = GetFieldIndex(fldname);
+		if(col < 0)
+			throw std::out_of_range("Unknown record set field");
+		return (*this)(row, size_t(col));
+	}
 
-		void First()
-		{
-			curRecord = 0;
-		}
+	ConstFieldValue operator()(size_t row, const char* fldname) const
+	{
+		int col = GetFieldIndex(fldname);
+		if(col < 0)
+			throw std::out_of_range("Unknown record set field");
+		return (*this)(row, size_t(col));
+	}
 
-		void Last()
-		{
-			curRecord = recordCount ? recordCount - 1 : 0;
-		}
+	FieldValue operator()(int row, const char* fldname)
+	{
+		return (*this)(size_t(row), fldname);
+	}
 
-		void Next()
-		{
-			if ( !Eof() )[[likely]]
-				++curRecord;
-		}
+	ConstFieldValue operator()(int row, const char* fldname) const
+	{
+		return (*this)(size_t(row), fldname);
+	}
 
-		void Prev()
-		{
-			if ( !Bof() )[[likely]]
-				--curRecord;
-		}
+	static constexpr size_t max_name_len = 31;
+	static constexpr size_t rows_per_chunk_shift = 8; // 256 rows per chunk
+	static constexpr size_t rows_per_chunk = size_t(1) << rows_per_chunk_shift;
+	static constexpr size_t rows_per_chunk_mask = rows_per_chunk - 1;
 
-		void Goto ( int recNo )
-		{
-			if ( recNo > recordCount )[[unlikely]]
-				recNo = recordCount;
+	static void DoSwapRecord(Iterator i, Iterator j);
+	static int CompareRecords(const ConstRecord& lhs, const ConstRecord& rhs,
+	                          const Vector<int>& by);
+	static int CompareRowsRaw(const char* lhsBase, const char* rhsBase,
+	                          const Vector<SortKey>& keys);
+	Vector<SortKey> ResolveSortKeys(const Vector<int>& by) const;
+	Vector<int> ParseSortBy(const char* sortby) const;
 
-			curRecord = recNo < -1 ? -1 : recNo;
-		}
+	// Resets an existing row slot to freshly constructed default/NULL state.
+	void ResetRow(int row);
 
-		bool Eof() const
-		{
-			return curRecord >= recordCount;
-		}
+	// Copies all fields in-place from a schema-compatible source record into dstRow.
+	void CopyRowFrom(int dstRow, const ConstRecord& src);
 
-		bool Bof() const
-		{
-			return curRecord == -1;
-		}
+protected:
+	RecordDef recordDef;
+	Vector<char*> chunks;
+	char name[max_name_len + 1];
+	int recordCount;
+	int capacity;
+	int curRecord;
 
-		bool IsEmpty() const
-		{
-			return recordCount == 0;
-		}
+private:
+	RecordSet(const RecordSet&) = delete;
+	RecordSet& operator=(const RecordSet&) = delete;
 
-		int RecordCount() const
-		{
-			return recordCount;
-		}
-
-		int RecordNo() const noexcept
-		{
-			return curRecord;
-		}
-
-		int RecordSize() const noexcept
-		{
-			return GetRecordDef().GetRecordSize();
-		}
-
-		int GetCount() const noexcept
-		{
-			return recordCount;
-		}
-
-		Record operator[] ( int i );
-
-		const Record operator[] ( int i ) const;
-
-		FieldValue operator() ( int fieldIndex )
-		{
-			return (*this)(curRecord, fieldIndex);
-		}
-
-		FieldValue operator[] ( const char* fieldName )
-		{
-			if(int i = GetFieldIndex ( fieldName ); i!=-1)[[likely]]
-			{
-				return this->operator() ( i );
-			}else{
-				char msg[100];
-				snprintf(msg, sizeof msg,"{%s} not present in the RecordDef", fieldName);
-				throw std::runtime_error(msg);
-			}
-		}
-
-		FieldValue operator() ( const char* fieldName )
-		{
-			return ( *this ) [fieldName];
-		}
-
-		FieldValue operator() ( size_t row, size_t col )
-		{
-			if(row >= size_t(recordCount) || col >= size_t(GetFieldCount()))
-				throw std::out_of_range("Invalid record or field index");
-			return FieldValue ( &GetRecordDef().GetFieldDef ( ( int ) col ),
-								const_cast<char*> ( GetRowBase ( row ) )
-							  );
-		}
-
-		FieldValue operator() ( size_t row, int col )
-		{
-			return ( *this ) ( row, ( size_t ) col );
-		}
-
-		FieldValue operator() ( int row, int col )
-		{
-			return ( *this ) ( ( size_t ) row, ( size_t ) col );
-		}
-
-		FieldValue operator() ( size_t row, const char *fldname )
-		{
-			int col = GetFieldIndex(fldname);
-			if(col < 0)
-				throw std::out_of_range("Unknown record set field");
-			return (*this)(row, col);
-		}
-
-
-		static constexpr size_t max_name_len = 31;
-		static constexpr size_t rows_per_chunk_shift = 8; // 256 rows per chunk
-		static constexpr size_t rows_per_chunk = size_t(1) << rows_per_chunk_shift;
-		static constexpr size_t rows_per_chunk_mask = rows_per_chunk - 1;
-
-		static void DoSwapRecord ( Iterator i, Iterator j );
-		static int CompareRecords ( const Record& lhs, const Record& rhs, const Vector<int>& by );
-		Vector<int> ParseSortBy ( const char* sortby ) const;
-
-		// Exposed for RecordSet::Iterator and internal helpers.
-		int GetCapacity() const noexcept { return capacity; }
-		int GetChunkCount() const noexcept { return chunks.GetCount(); }
-
-		// Resets an existing row slot to freshly constructed default/NULL state.
-		void ResetRow(int row);
-
-	protected:
-		RecordDef recordDef;
-		Vector<char*> chunks;
-		char   name[max_name_len + 1];
-		int recordCount;
-		int capacity;
-		int curRecord;
-
-	private:
-		RecordSet(const RecordSet&) = delete;
-		RecordSet& operator=(const RecordSet& rhs) = delete;
-
-		void ConstructRow(char* base);
-		void DestroyRows(int first, int end);
-		void FreeChunks();
-		void ResetEmptyStorage();
-		char* GetRowBaseMutable(size_t row) const { return const_cast<char*>(GetRowBase(row)); }
-
-
-	public:
-
+	void EnsureLayout();
+	void ConstructRow(char* base);
+	void DestroyRows(int first, int end);
+	void FreeChunks() noexcept;
+	void ResetEmptyStorage() noexcept;
+	char* GetRowBaseMutable(size_t row) const noexcept { return const_cast<char*>(GetRowBase(row)); }
 };
 
 #include "RecordSetNField.hpp"
 #include "RecordSetReferenceIterator.hpp"
 
 template <class T>
-inline RecordSet::RecordSetNField RecordSet::AddField ( const char * fieldname )
+inline RecordSet::RecordSetNField RecordSet::AddField(const char* fieldname, bool nullable)
 {
-	if ( recordCount != 0 )
-		throw std::runtime_error ( "RecordDef not expected to be resized after populated" );
-
-	return RecordSetNField(*this, recordDef.Add<T> ( fieldname ) );
+	if(recordCount != 0)
+		throw std::logic_error("RecordDef cannot be modified after RecordSet is populated");
+	const int idx = recordDef.GetFieldCount();
+	recordDef.Add<T>(fieldname, nullable);
+	return RecordSetNField(*this, idx);
 }
 
-inline RecordSet::RecordSetNField RecordSet::AddField ( const char * fieldname, FieldTypeId id )
+inline RecordSet::RecordSetNField RecordSet::AddField(const char* fieldname, FieldTypeId id,
+                                                      bool nullable)
 {
-	if ( recordCount != 0 )
-		throw std::runtime_error ( "RecordDef not expected to be changed after being populated" );
-
-	return RecordSetNField{*this, recordDef.Add ( fieldname, id )};
+	if(recordCount != 0)
+		throw std::logic_error("RecordDef cannot be modified after RecordSet is populated");
+	const int idx = recordDef.GetFieldCount();
+	recordDef.Add(fieldname, id, nullable);
+	return RecordSetNField(*this, idx);
 }
 
-
-inline RecordSet::Iterator RecordSet::begin() const
+inline RecordSet::Iterator RecordSet::begin() noexcept { return Iterator(this, 0); }
+inline RecordSet::Iterator RecordSet::end() noexcept { return Iterator(this, recordCount); }
+inline RecordSet::ConstIterator RecordSet::begin() const noexcept { return ConstIterator(this, 0); }
+inline RecordSet::ConstIterator RecordSet::end() const noexcept
 {
-	return Begin();
+	return ConstIterator(this, recordCount);
+}
+inline RecordSet::ConstIterator RecordSet::cbegin() const noexcept { return ConstIterator(this, 0); }
+inline RecordSet::ConstIterator RecordSet::cend() const noexcept
+{
+	return ConstIterator(this, recordCount);
 }
 
-inline RecordSet::Iterator RecordSet::Begin() const
-{
-	return Iterator ( this, 0 );
-}
+inline RecordSet::Iterator RecordSet::Begin() const noexcept { return Iterator(this, 0); }
+inline RecordSet::Iterator RecordSet::End() const noexcept { return Iterator(this, recordCount); }
 
-inline RecordSet::Iterator RecordSet::end() const
-{
-	return End();
-}
-
-inline RecordSet::Iterator RecordSet::End() const
-{
-	return Iterator ( this, recordCount );
-}
-
-inline RecordSet::Record RecordSet::operator[] ( int i )
+inline RecordSet::Record RecordSet::Row(int i)
 {
 	if(i < 0 || i >= recordCount)
 		throw std::out_of_range("Invalid record index");
-	return Record ( &recordDef, const_cast<char*> ( GetRowBase ( i ) ) );
+	return Record(&recordDef, GetRowBaseMutable(size_t(i)));
 }
 
-inline const RecordSet::Record RecordSet::operator[] ( int i ) const
+inline RecordSet::Record RecordSet::operator[](int i) { return Row(i); }
+
+inline const RecordSet::Record RecordSet::operator[](int i) const
 {
-	return const_cast<RecordSet&> ( *this ) [i];
+	return const_cast<RecordSet&>(*this).Row(i);
 }
 
-
-// not intended for bit fields
-inline const char * FieldDef::FieldValue::location() const
+inline RecordSet::ConstRecord RecordSet::ConstRow(int i) const
 {
-	ASSERT(fldDef->tid != FT_BIT);
-	return ( const char* ) base + fldDef->start;
+	if(i < 0 || i >= recordCount)
+		throw std::out_of_range("Invalid record index");
+	return ConstRecord(&recordDef, GetRowBase(size_t(i)));
 }
 
-inline bool FieldDef::FieldValue::IsNull() const
-{
-//	RLOG("In FieldValue::IsNull()");
-	return  fldDef->FieldIsNull ( base );
-}
-
-inline void FieldDef::FieldValue::MarkAsSet()
-{
-	const_cast<FieldDef&> (
-		*fldDef
-	).MarkAsSet ( base );
-}
-
-inline void FieldDef::FieldValue::MarkAsNotSet()
-{
-	const_cast<FieldDef&> (
-		*fldDef
-	).MarkAsNotSet ( base );
-}
-
-
-
-namespace
-{
-	template <class T>
-	struct BitRet {
-		static inline const T& cast(const void* p)
-		{
-			return *static_cast<const T*>(p);
-		}
-	};
-
-	template <>
-	struct BitRet<bit> {
-		static inline bool cast(const void* p)
-		{
-			return p != nullptr;
-		}
-	};
-}
-
-template <class T>
-inline typename ConstReturn<T>::type FieldDef::FieldValue::Get() const
-{
-#ifdef _DEBUG
-	auto id = Type2Id<lz::TrimIntegral<T>>::id;
-	if(fldDef->tid != id) {
-		String s;
-		s << __FILE__ << ':' << __LINE__ << "[DataSet][" << fldDef->name
-		  << "] using data type " << TypeName(fldDef->tid) << " as type "
-		  << TypeName(id) << " is not safe. Please double check!";
-		LOG(s);
-	}
-	ASSERT(fldDef->tid == id);
-#endif
-	return BitRet<T>::cast(DoGet());
-}
-
-
-Upp::String SqlFieldValue (FieldDef::FieldValue v );
-
-//END_UPP_NAMESPACE
-
+END_NAMESPACE

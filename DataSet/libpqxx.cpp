@@ -1,17 +1,28 @@
-//---------------------------------------------------------------------------
 #include <libpq-fe.h>
 #include <bit>
+#include <cmath>
 #include <cstring>
-
-constexpr static int INV_WRITE = 0x00020000;
-constexpr static int INV_READ  = 0x00040000;
+#include <limits>
 
 #include "libpqxx.h"
 
 using namespace Upp;
 
+BEGIN_NAMESPACE_LZ
+namespace pg {
+namespace pg_detail {
+
+constexpr int INV_READ = 0x00040000;
+
+struct PgCol : Moveable<PgCol> {
+	int src;
+	Oid oid;
+	int format;
+	FieldTypeId tid;
+};
+
 // PostgreSQL numeric values contain a four-word header and base-10000 digits.
-static double numeric(const char* p, int len)
+double DecodeNumeric(const char* p, int len)
 {
 	if(len < 8)
 		throw Exc("Incomplete PostgreSQL numeric header");
@@ -25,14 +36,74 @@ static double numeric(const char* p, int len)
 	if(sign == 0xd000 || sign == 0xf000)
 		return sign == 0xd000 ? std::numeric_limits<double>::infinity()
 		                      : -std::numeric_limits<double>::infinity();
-	double value = 0;
+	if(digits == 0)
+		return 0.0;
+	double value = 0.0;
 	for(int i = 0; i < digits; ++i)
-		value += Peek16be(p + 8 + i * 2) * pow(10000., weight - i);
+		value = value * 10000.0 + Peek16be(p + 8 + i * 2);
+	const int exp = weight - digits + 1;
+	if(exp != 0)
+		value *= std::pow(10000.0, exp);
 	return sign == 0x4000 ? -value : value;
 }
 
-BEGIN_NAMESPACE_LZ
-namespace pg {
+String FormatPgSqlField(RecordSet& rs, int i)
+{
+	String s;
+	if(rs(i).IsNull())
+		return "NULL";
+	switch(rs.GetRecordDef().GetFieldDef(i).GetFieldType()) {
+	case FT_BIT:
+	case FT_BOOL: {
+		bool v = false;
+		rs(i).Get(v);
+		return v ? "true" : "false";
+	}
+	case FT_INT8:
+	case FT_INT16:
+	case FT_INT32:
+	case FT_INT64:
+	case FT_UINT8:
+	case FT_UINT16:
+	case FT_UINT32:
+	case FT_UINT64:
+	case FT_FLOAT:
+	case FT_DOUBLE:
+		rs(i).Get(s);
+		break;
+	case FT_STRING:
+		s = sql_quote(rs(i).Get<String>());
+		break;
+	case FT_BLOB: {
+		const Blob& b = rs(i).Get<Blob>();
+		s << "decode('" << Upp::HexString(b.Bytes(), int(b.Length())) << "','hex')";
+		break;
+	}
+	case FT_DATE:
+		s << '\'' << FormatDate(rs(i).Get<Date>(), "YYYY-MM-DD") << '\'';
+		break;
+	case FT_TIME:
+		s << '\'' << FormatTime(rs(i).Get<Time>(), "YYYY-MM-DD hh:mm:ss") << '\'';
+		break;
+	default:
+		throw Exc("Unsupported PostgreSQL field type");
+	}
+	return s;
+}
+
+String QuotePgIdentifier(PGconn* conn, const char* name)
+{
+	if(!conn || !name || !*name)
+		throw Exc("Missing database connection or identifier");
+	char* escaped = PQescapeIdentifier(conn, name, std::strlen(name));
+	if(!escaped)
+		throw Exc(PQerrorMessage(conn));
+	String result = escaped;
+	PQfreemem(escaped);
+	return result;
+}
+
+} // namespace pg_detail
 
 Connection::Result Connection::Exec(const char* sql) const
 {
@@ -95,8 +166,12 @@ bool Connection::TryOpen(const char* sql, RecordSet& r) const
 		if(!savedName.IsEmpty())
 			r.SetName(savedName);
 	}
-	catch(Exc& e) {
+	catch(const Exc& e) {
 		RLOG(e);
+		return false;
+	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
 		return false;
 	}
 	return true;
@@ -107,14 +182,18 @@ bool Connection::TryExecSQL(const char* sql, int& rowsAffected)
 	try {
 		rowsAffected = ExecSQL(sql);
 	}
-	catch(Exc& e) {
+	catch(const Exc& e) {
 		RLOG(e);
+		return false;
+	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
 		return false;
 	}
 	return true;
 }
 
-void Connection::Result::Clear()
+void Connection::Result::Clear() noexcept
 {
 	if(_res) {
 		PQclear(_res);
@@ -122,35 +201,27 @@ void Connection::Result::Clear()
 	}
 }
 
-int Connection::Result::Status() { return (int)PQresultStatus(_res); }
-
-int Connection::Result::FieldCount() const { return PQnfields(_res); }
-
-char* Connection::Result::FieldName(int field_index) const
+int Connection::Result::Status() const noexcept { return int(PQresultStatus(_res)); }
+int Connection::Result::FieldCount() const noexcept { return PQnfields(_res); }
+char* Connection::Result::FieldName(int field_index) const noexcept
 {
 	return PQfname(_res, field_index);
 }
-
-int Connection::Result::FieldNumber(const char* fieldName) const
+int Connection::Result::FieldNumber(const char* fieldName) const noexcept
 {
 	return PQfnumber(_res, fieldName);
 }
-
-int Connection::Result::FieldIndex(const char* fieldName) const
+int Connection::Result::FieldIndex(const char* fieldName) const noexcept
 {
 	return FieldNumber(fieldName);
 }
-
-int Connection::Result::RowsAffected() { return atoi(PQcmdTuples(_res)); }
-
-int Connection::Result::RecordCount() const { return PQntuples(_res); }
-
-char* Connection::Result::GetValue(int row, int col) const
+int Connection::Result::RowsAffected() const noexcept { return std::atoi(PQcmdTuples(_res)); }
+int Connection::Result::RecordCount() const noexcept { return PQntuples(_res); }
+char* Connection::Result::GetValue(int row, int col) const noexcept
 {
 	return PQgetvalue(_res, row, col);
 }
-
-bool Connection::Result::IsNull(int row, int col) const
+bool Connection::Result::IsNull(int row, int col) const noexcept
 {
 	return PQgetisnull(_res, row, col) == 1;
 }
@@ -163,82 +234,78 @@ Oid Connection::lo_upload_file(const char* fn)
 	oid = ::lo_import(_conn, fn);
 	if(oid == InvalidOid) {
 		Exec("ROLLBACK", r);
-		Exc e(PQerrorMessage(_conn));
-		throw e;
+		throw Exc(PQerrorMessage(_conn));
 	}
-	else {
-		Exec("COMMIT", r);
-	}
+	Exec("COMMIT", r);
 	return oid;
 }
-// the SQL to check if a table exists (can refine based on this)
-/*
-SELECT * FROM pg_catalog.pg_class WHERE relkind = 'r' AND
-    relname = 't_inventory_item' AND
-    pg_catalog.pg_table_is_visible(oid)
-*/
+
 bool Connection::TableExists(const char* tblname)
 {
 	if(!tblname)
 		return false;
-	String sql = String().Cat() << R"(
-		SELECT EXISTS (
-			SELECT FROM pg_tables
-			WHERE schemaname = current_schema()
-			AND tablename = )" << sql_quote(tblname)
-	                            << ");";
-
-	return Open(sql)(0).Get<bit>();
+	Vector<Value> params;
+	params.Add(String(tblname));
+	return OpenParams("SELECT EXISTS ("
+	                  "SELECT FROM pg_tables "
+	                  "WHERE schemaname = current_schema() AND tablename = $1::text)",
+	                  params)(0)
+	    .Get<bit>();
 }
 
 RecordSet Connection::ListTables() const
 {
 	return Open("SELECT table_name::text FROM information_schema.tables "
-	            "WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name");
+	            "WHERE table_schema=current_schema() AND table_type='BASE TABLE' "
+	            "ORDER BY table_name");
 }
 
 bool Connection::TableHasColumn(const char* tblname, const char* colname)
 {
 	if(!tblname || !colname)
 		return false;
-	String sql =
-		String().Cat()
-		<< "SELECT CAST(count(*) AS INTEGER) FROM information_schema.columns "
-		   "WHERE table_schema=current_schema() AND table_name="
-		<< sql_quote(tblname) << " AND column_name=" << sql_quote(colname);
-	return Open(sql)(0).Get<int32>() > 0;
+	Vector<Value> params;
+	params.Add(String(tblname));
+	params.Add(String(colname));
+	return OpenParams("SELECT CAST(count(*) AS INTEGER) FROM information_schema.columns "
+	                  "WHERE table_schema=current_schema() AND table_name=$1::text "
+	                  "AND column_name=$2::text",
+	                  params)(0)
+	           .Get<int32>() > 0;
 }
 
 RecordSet Connection::Open(const char* sql) const
 {
 	Result r = Exec(sql);
-	ASSERT(PQresultStatus(r.GetRes()) == PGRES_TUPLES_OK);
+	if(PQresultStatus(r.GetRes()) != PGRES_TUPLES_OK)
+		throw Exc(PQresultErrorMessage(r.GetRes()));
 	return r;
 }
 
 int Connection::ExecSQL(const char* sql)
 {
 	Result r = Exec(sql);
-	ASSERT(PQresultStatus(r.GetRes()) == PGRES_COMMAND_OK);
+	if(PQresultStatus(r.GetRes()) != PGRES_COMMAND_OK)
+		throw Exc(PQresultErrorMessage(r.GetRes()));
 	return r.RowsAffected();
 }
 
 RecordSet Connection::OpenParams(const char* sql, const Vector<Value>& params) const
 {
 	Result r = ExecWithParams(sql, params);
-	ASSERT(PQresultStatus(r.GetRes()) == PGRES_TUPLES_OK);
+	if(PQresultStatus(r.GetRes()) != PGRES_TUPLES_OK)
+		throw Exc(PQresultErrorMessage(r.GetRes()));
 	return r;
 }
 
 int Connection::ExecParams(const char* sql, const Vector<Value>& params)
 {
 	Result r = ExecWithParams(sql, params);
-	ASSERT(PQresultStatus(r.GetRes()) == PGRES_COMMAND_OK);
+	if(PQresultStatus(r.GetRes()) != PGRES_COMMAND_OK)
+		throw Exc(PQresultErrorMessage(r.GetRes()));
 	return r.RowsAffected();
 }
 
-// use related metadata to recreate the SQL the creates the tables in the current database
-//
 String Connection::ExportTableDefs()
 {
 	String s;
@@ -252,36 +319,34 @@ String Connection::ExportTableDefs()
 
 String Connection::ExportTableDef(String tbl)
 {
-	String s;
-	auto r = Open(String().Cat() << "SELECT * FROM information_schema.columns WHERE table_schema=current_schema() AND table_name="
-	                             << sql_quote(tbl) << " order by ordinal_position");
+	Vector<Value> params;
+	params.Add(tbl);
 
-	// refer to https://stackoverflow.com/questions/1152260/how-to-list-table-foreign-keys
-	// query to retrieve foreign keys
-	//
-	// multiple column foreign keys not tested.
+	auto r = OpenParams("SELECT * FROM information_schema.columns "
+	                    "WHERE table_schema=current_schema() AND table_name=$1::text "
+	                    "ORDER BY ordinal_position",
+	                    params);
+
 	VectorMap<String, Tuple<String, String>> forkey;
-	s =
+	RecordSet u = OpenParams(
 		R"(SELECT
 	tc.table_schema,
-    tc.constraint_name,
+	tc.constraint_name,
 	tc.table_name,
 	kcu.column_name,
 	ccu.table_schema AS foreign_table_schema,
 	ccu.table_name AS foreign_table_name,
 	ccu.column_name AS foreign_column_name
 FROM information_schema.table_constraints AS tc
-    JOIN information_schema.key_column_usage AS kcu
-      ON tc.constraint_name = kcu.constraint_name
-      AND tc.table_schema = kcu.table_schema
+	JOIN information_schema.key_column_usage AS kcu
+	  ON tc.constraint_name = kcu.constraint_name
+	  AND tc.table_schema = kcu.table_schema
 	JOIN information_schema.constraint_column_usage AS ccu
-      ON ccu.constraint_name = tc.constraint_name
-      AND ccu.table_schema = tc.table_schema
-WHERE tc.table_schema=current_schema() AND tc.constraint_type = 'FOREIGN KEY' AND tc.table_name=)"
-		<< sql_quote(tbl);
-
-	RecordSet u = Open(s);
-	s.Clear();
+	  ON ccu.constraint_name = tc.constraint_name
+	  AND ccu.table_schema = tc.table_schema
+WHERE tc.table_schema=current_schema() AND tc.constraint_type = 'FOREIGN KEY'
+  AND tc.table_name=$1::text)",
+		params);
 	while(!u.Eof()) {
 		String fld = u(3).Get<String>();
 		String ftbl = u(5).Get<String>();
@@ -289,28 +354,27 @@ WHERE tc.table_schema=current_schema() AND tc.constraint_type = 'FOREIGN KEY' AN
 		forkey.Add(fld, MakeTuple(ftbl, ffld));
 		u.Next();
 	}
-	// refer to https://dataedo.com/kb/query/postgresql/list-all-primary-keys-and-their-columns
-	// List all primary keys (PKs) and their columns in PostgreSQL database
-	auto p = Open(String().Cat() <<
-	              R"(SELECT kcu.column_name AS col
+
+	auto p = OpenParams(
+		R"(SELECT kcu.column_name AS col
 FROM information_schema.table_constraints tco
-JOIN information_schema.key_column_usage kcu 
+JOIN information_schema.key_column_usage kcu
      ON kcu.constraint_name = tco.constraint_name
      AND kcu.constraint_schema = tco.constraint_schema
      AND kcu.table_name = tco.table_name
-WHERE tco.table_schema=current_schema() AND tco.table_name=)" << sql_quote(tbl)
-	                             <<
-	              R"( AND tco.constraint_type = 'PRIMARY KEY'
-ORDER BY ordinal_position)");
+WHERE tco.table_schema=current_schema() AND tco.table_name=$1::text
+  AND tco.constraint_type = 'PRIMARY KEY'
+ORDER BY ordinal_position)",
+		params);
 
+	String s;
 	if(!r.Eof()) {
 		s << "CREATE TABLE " << SqlQuoteIdentifier(tbl) << '(';
 		while(!r.Eof()) {
 			String col = r["column_name"].Get<String>();
 			if(r.RecordNo() != 0)
 				s << ',';
-			s << '\n';
-			s << '\t' << SqlQuoteIdentifier(col) << ' ';
+			s << '\n' << '\t' << SqlQuoteIdentifier(col) << ' ';
 			{
 				String type = Filter(r["data_type"].Get<String>(), CharFilterToUpper);
 				if(type == "CHARACTER VARYING") {
@@ -318,9 +382,10 @@ ORDER BY ordinal_position)");
 					if(!r["character_maximum_length"].IsNull())
 						type << '(' << r["character_maximum_length"].Get<int32>() << ')';
 				}
-				else if(type == "NUMERIC" && !r["numeric_precision"].IsNull() && !r["numeric_scale"].IsNull()) {
+				else if(type == "NUMERIC" && !r["numeric_precision"].IsNull() &&
+				        !r["numeric_scale"].IsNull()) {
 					type << '(' << r["numeric_precision"].Get<int32>() << ','
-						 << r["numeric_scale"].Get<int32>() << ')';
+					     << r["numeric_scale"].Get<int32>() << ')';
 				}
 				s << type;
 			}
@@ -360,174 +425,133 @@ Connection::Result::operator RecordSet() const
 
 void Connection::Result::AssignTo(RecordSet& rs) const
 {
-	String name = rs.GetName();
+	String savedName = rs.GetName();
 	rs.Clear();
-	rs.SetName(name);
-	RecordDef rdef;
-	Vector<int> columns;
-	if(this->N() == 0)
+	rs.SetName(savedName);
+
+	const int fieldCount = FieldCount();
+	if(fieldCount == 0)
 		return;
 
-	for(int i = 0; i < this->N(); ++i) {
-		Oid oid = PQftype(_res, i);
-		FieldTypeId tid;
-		const char* fn = PQfname(_res, i);
-		switch(oid) {
-		case 16: // boolean
-			tid = FT_BIT;
-			break;
-			// rs.AddField<bit>(fn);
-		case 17: // bytea
-			tid = FT_BLOB;
-			break;
-		// 18;"char"
-		case 20: //;"int64"
-			tid = FT_INT64;
-			break;
-		case 21: //;"int16"
-			tid = FT_INT16;
-			break;
-		// 22;"int2vector"
-		case 23: //"int32"
-			tid = FT_INT32;
-			break;
-		// 24: //"regproc"
-		case 19:   // "name"
-		case 25:   //"text"
-		case 1042: // Char[n]
-		case 1043: // varchar
-			tid = FT_STRING;
-			break;
+	RecordDef rdef;
+	Vector<pg_detail::PgCol> cols;
+	cols.Reserve(fieldCount);
 
-		// 26: //"oid"
-		// 27: //"tid"
-		// 28: //"xid"
-		// 29: //"cid"
-		// 30: //"oidvector"
-		// 71: //"pg_type"
-		// 75: //"pg_attribute"
-		// 81: //"pg_proc"
-		// 83: //"pg_class"
-		// 142: //"xml"
-		// 143: //"_xml"
-		// 210: //"smgr"
-		// 600: //"point"
-		// 601: //"lseg"
-		// 602: //"path"
-		// 603: //"box"
-		// 604: //"polygon"
-		// 628: //"line"
-		// 629: //"_line"
-		// 650: //"cidr"
-		// 651: //"_cidr"
-		case 700: //"float4"
-			tid = FT_FLOAT;
-			break;
-		case 701:  //"float8"
-		case 1700: // numeric
-			tid = FT_DOUBLE;
-			break;
-		// case 702: //"abstime"
-		// case 703: //"reltime"
-		case 1082: // DATE
-			tid = FT_DATE;
-			break;
-		case 1114: // TIMESTAMP
-			tid = FT_TIME;
-			break;
+	for(int i = 0; i < fieldCount; ++i) {
+		const Oid oid = PQftype(_res, i);
+		const char* fn = PQfname(_res, i);
+		FieldTypeId tid;
+		switch(oid) {
+		case 16:   tid = FT_BIT; break;    // bool
+		case 17:   tid = FT_BLOB; break;   // bytea
+		case 18:   tid = FT_STRING; break; // "char"
+		case 19:   tid = FT_STRING; break; // name
+		case 20:   tid = FT_INT64; break;  // int8
+		case 21:   tid = FT_INT16; break;  // int2
+		case 23:   tid = FT_INT32; break;  // int4
+		case 25:   tid = FT_STRING; break; // text
+		case 26:   tid = FT_UINT32; break; // oid
+		case 114:  tid = FT_STRING; break; // json
+		case 700:  tid = FT_FLOAT; break;  // float4
+		case 701:  tid = FT_DOUBLE; break; // float8
+		case 1042: tid = FT_STRING; break; // bpchar
+		case 1043: tid = FT_STRING; break; // varchar
+		case 1082: tid = FT_DATE; break;   // date
+		case 1114: tid = FT_TIME; break;   // timestamp
+		case 1184: tid = FT_TIME; break;   // timestamptz
+		case 1700: tid = FT_DOUBLE; break; // numeric
+		case 3802: tid = FT_STRING; break; // jsonb
 		default:
-			LOG(String().Cat() << fn << " of unknow type id " << oid);
+			LOG(String().Cat() << fn << " of unknown type id " << oid);
 			continue;
 		}
-		columns.Add(i);
+		cols.Add(pg_detail::PgCol{{}, i, oid, PQfformat(_res, i), tid});
 		rdef.Add(fn, tid);
 	}
-	if(columns.IsEmpty())
+	if(cols.IsEmpty())
 		return;
 	rs.SetRecordDef(std::move(rdef.PhysicalLayout()));
-	// const_cast<RecordDef&>(rs.GetRecordDef()).PhysicalLayout();
-	//
-	// DUMP(rs.GetRecordDef()); //works correctly and as expected.
 
-	for(int r = 0; r < this->M(); ++r) {
-		rs.Append();
-		for(int c = 0; c < (int)rs.GetRecordDef().GetFieldCount(); ++c) {
-			const int src = columns[c];
-			if(PQgetisnull(_res, r, src))
+	const int rowCount = RecordCount();
+	if(rowCount > 0)
+		rs.Reserve(size_t(rowCount));
+	const int outCols = cols.GetCount();
+
+	for(int r = 0; r < rowCount; ++r) {
+		rs.AppendRecord();
+		RecordSet::Record rec = rs.Row(r);
+		for(int c = 0; c < outCols; ++c) {
+			const pg_detail::PgCol& col = cols[c];
+			if(PQgetisnull(_res, r, col.src))
 				continue;
-			const char* s = PQgetvalue(_res, r, src);
+			const char* s = PQgetvalue(_res, r, col.src);
 
-			if(1 == PQfformat(_res, src) /*binary*/) {
-				switch(PQftype(_res, src)) {
-				case 16: // boolean // 1 byte for binary boolean value PG
-					ASSERT(PQgetlength(_res, r, src) == 1);
-					rs(c).SetBit(*s != 0);
+			if(col.format == 1) { // binary
+				switch(col.oid) {
+				case 16:
+					ASSERT(PQgetlength(_res, r, col.src) == 1);
+					rec[c].SetBit(*s != 0);
 					break;
-					// rs.AddField<bit>(fn);
 				case 17:
-					rs(c).Set(Blob(s, PQgetlength(_res, r, src)));
+					rec[c].Set(Blob(s, size_t(PQgetlength(_res, r, col.src))));
 					break;
-				// 18;"char"
-				// 19;"name"
-				case 20: // 64bit integer
-					rs(c).As<int64>() = Peek64be(s);
+				case 20:
+					rec[c].As<int64>() = Peek64be(s);
+					rec[c].MarkAsSet();
 					break;
-				case 21: //;"int2"
-					rs(c).As<int16>() = int16(Peek16be(s));
+				case 21:
+					rec[c].As<int16>() = int16(Peek16be(s));
+					rec[c].MarkAsSet();
 					break;
-				// 22;"int2vector"
-				case 23: //"int4"
-					rs(c).As<int32>() = Peek32be(s);
+				case 23:
+					rec[c].As<int32>() = Peek32be(s);
+					rec[c].MarkAsSet();
 					break;
-				// 24: //"regproc"
-				case 19:   //"name"
-				case 25:   //"text"
-				case 1042: // Char[n]
-				case 1043: // varchar
-					rs(c) = s;
+				case 26:
+					rec[c].As<uint32>() = uint32(Peek32be(s));
+					rec[c].MarkAsSet();
 					break;
-				//	break;
-
-				// 26: //"oid"
-				// 27: //"tid"
-				// 28: //"xid"
-				// 29: //"cid"
-				// 30: //"oidvector"
-				// 71: //"pg_type"
-				// 75: //"pg_attribute"
-				// 81: //"pg_proc"
-				// 83: //"pg_class"
-				// 142: //"xml"
-				// 143: //"_xml"
-				// 210: //"smgr"
-				// 600: //"point"
-				// 601: //"lseg"
-				// 602: //"path"
-				// 603: //"box"
-				// 604: //"polygon"
-				// 628: //"line"
-				// 629: //"_line"
-				// 650: //"cidr"
-				// 651: //"_cidr"
-				case 700: //"float4"
-					rs(c).As<float>() = std::bit_cast<float>(Peek32be(s));
+				case 18:
+				case 19:
+				case 25:
+				case 114:
+				case 1042:
+				case 1043:
+					rec[c].As<String>().Set(s, PQgetlength(_res, r, col.src));
+					rec[c].MarkAsSet();
 					break;
-				case 701: //"float8"
-					rs(c).As<double>() = std::bit_cast<double>(Peek64be(s));
+				case 3802: {
+					const int len = PQgetlength(_res, r, col.src);
+					if(len >= 1 && s[0] == 1)
+						rec[c].As<String>().Set(s + 1, len - 1);
+					else
+						rec[c].As<String>().Set(s, len);
+					rec[c].MarkAsSet();
 					break;
-				case 1700: // numeric
-					ASSERT(PQgetlength(_res, r, src) % 2 == 0);
-					rs(c).As<double>() = numeric(s, PQgetlength(_res, r, src));
+				}
+				case 700:
+					rec[c].As<float>() = std::bit_cast<float>(Peek32be(s));
+					rec[c].MarkAsSet();
 					break;
-				// case 702: //"abstime"
-				// case 703: //"reltime"
+				case 701:
+					rec[c].As<double>() = std::bit_cast<double>(Peek64be(s));
+					rec[c].MarkAsSet();
+					break;
+				case 1700:
+					ASSERT(PQgetlength(_res, r, col.src) % 2 == 0);
+					rec[c].As<double>() = pg_detail::DecodeNumeric(s, PQgetlength(_res, r, col.src));
+					rec[c].MarkAsSet();
+					break;
 				case 1082:
-					rs(c).As<Date>() = Date(2000, 1, 1) + int32(Peek32be(s));
+					rec[c].As<Date>() = Date(2000, 1, 1) + int32(Peek32be(s));
+					rec[c].MarkAsSet();
 					break;
-				case 1114: {
-					int64 micros = Peek64be(s);
-					int64 seconds = micros / 1000000 - (micros % 1000000 < 0);
-					rs(c).As<Time>() = Time(2000, 1, 1) + seconds;
+				case 1114:
+				case 1184: {
+					const int64 micros = Peek64be(s);
+					const int64 seconds = micros / 1000000 - (micros % 1000000 < 0);
+					rec[c].As<Time>() = Time(2000, 1, 1) + seconds;
+					rec[c].MarkAsSet();
 					break;
 				}
 				default:
@@ -535,30 +559,32 @@ void Connection::Result::AssignTo(RecordSet& rs) const
 					continue;
 				}
 			}
-			else if(rs.GetRecordDef().GetFieldDef(c).GetFieldType() == FT_TIME)
-				; // rs(c) = ScanTime("ymd", s,Null);
-			else
-				rs(c) = s;
-			rs(c).MarkAsSet();
-		} // else
-		//	rs[c].SetNull();
+			else if(col.tid == FT_TIME) {
+				Time t;
+				if(Upp::StrToTime(t, s) != nullptr)
+					rec[c].Set(t);
+			}
+			else {
+				rec[c].Set(s);
+			}
+		}
 	}
 	rs.First();
 }
 
 Connection::Connection(const char* conn_str)
 	: _conn(PQconnectdb(conn_str))
-	, _cancel(NULL)
+	, _cancel(nullptr)
 {
-	if(PQstatus(_conn) != (int)CONNECTION_OK) {
+	if(PQstatus(_conn) != CONNECTION_OK) {
 		Exc e(PQerrorMessage(_conn));
 		PQfinish(_conn);
+		_conn = nullptr;
 		throw e;
 	}
 }
 
-// don't free returned pointer.
-const char* Connection::ErrorMessage() const { return PQerrorMessage(_conn); }
+const char* Connection::ErrorMessage() const noexcept { return PQerrorMessage(_conn); }
 
 Oid Connection::lo_import(const char* filename) { return ::lo_import(_conn, filename); }
 
@@ -568,7 +594,7 @@ void Connection::lo_export(Oid oidBlob, const char* filename)
 		throw Exc("export oid failed.");
 }
 
-int Connection::lo_open(Oid oidBlob) { return ::lo_open(_conn, oidBlob, INV_READ); }
+int Connection::lo_open(Oid oidBlob) { return ::lo_open(_conn, oidBlob, pg_detail::INV_READ); }
 
 int Connection::lo_close(int fd) { return ::lo_close(_conn, fd); }
 
@@ -613,20 +639,22 @@ Connection::~Connection()
 }
 
 void Connection::BeginTrans() { (void)Exec("BEGIN"); }
+
 void Connection::CommitTrans()
 {
 	Result result = Exec("COMMIT");
-	if(strcmp(PQcmdStatus(result.GetRes()), "COMMIT") != 0)
+	if(std::strcmp(PQcmdStatus(result.GetRes()), "COMMIT") != 0)
 		throw Exc("PostgreSQL rolled back the transaction");
 }
+
 void Connection::RollBack() { (void)Exec("ROLLBACK"); }
 
-bool Connection::IsAlive() const
+bool Connection::IsAlive() const noexcept
 {
 	return _conn != nullptr && PQstatus(_conn) == CONNECTION_OK;
 }
 
-bool Connection::InTransaction() const
+bool Connection::InTransaction() const noexcept
 {
 	return _conn != nullptr && PQtransactionStatus(_conn) != PQTRANS_IDLE;
 }
@@ -643,91 +671,25 @@ String Connection::EscapeLiteral(const char* str)
 	return s;
 }
 
-const char* Connection::DatabaseName() const { return PQdb(_conn); }
-const char* Connection::User() const { return PQuser(_conn); }
-const char* Connection::Password() const { return PQpass(_conn); }
-const char* Connection::Host() const { return PQhost(_conn); }
-const char* Connection::Port() const { return PQport(_conn); }
-// asynchronous processing
+const char* Connection::DatabaseName() const noexcept { return PQdb(_conn); }
+const char* Connection::User() const noexcept { return PQuser(_conn); }
+const char* Connection::Password() const noexcept { return PQpass(_conn); }
+const char* Connection::Host() const noexcept { return PQhost(_conn); }
+const char* Connection::Port() const noexcept { return PQport(_conn); }
+
 bool Connection::SendQuery(const char* command) { return PQsendQuery(_conn, command) == 1; }
-
 Connection::Result Connection::GetResult() { return Result(PQgetResult(_conn)); }
-
 bool Connection::ConsumeInput() { return PQconsumeInput(_conn) == 1; }
-
 bool Connection::IsBusy() { return PQisBusy(_conn) == 1; }
 
 void Connection::Cancel()
 {
 	if(!_cancel) {
-		if((_cancel = PQgetCancel(_conn)) == nullptr) {
+		if((_cancel = PQgetCancel(_conn)) == nullptr)
 			return;
-		}
 	}
 	char err[256];
-	PQcancel(_cancel, err, 256);
-}
-
-static String SqlFieldValue(RecordSet& rs, int i)
-{
-	String s;
-	if(rs(i).IsNull())
-		return "NULL";
-	switch(rs.GetRecordDef().GetFieldDef(i).GetFieldType()) {
-	case FT_BIT:
-	case FT_BOOL: {
-		bool v;
-		rs(i).Get(v);
-		return v ? "true" : "false";
-	}
-	case FT_INT8:
-	case FT_INT16:
-	case FT_INT32:
-	case FT_INT64:
-	case FT_UINT8:
-	case FT_UINT16:
-	case FT_UINT32:
-	case FT_UINT64:
-	case FT_FLOAT:
-	case FT_DOUBLE:
-		rs(i).Get(s);
-		break;
-	case FT_STRING:
-		s = sql_quote(rs(i).Get<String>());
-		break;
-	case FT_BLOB: {
-		const Blob& b = rs(i).Get<Blob>();
-		s << "decode('" << Upp::HexString(b.Bytes(), int(b.Length())) << "','hex')";
-		break;
-	}
-	case FT_DATE:
-		s << '\'' << FormatDate(rs(i).Get<Date>(), "YYYY-M-D") << '\'';
-		break; // Upp::Date
-	case FT_TIME:
-		s << '\'' << FormatTime(rs(i).Get<Time>(), "YYYY-M-D h:m:s") << '\'';
-		break; // Upp::Time
-	default:
-		throw Exc("Unsupported PostgreSQL field type");
-		//	    case FT_BLOB:
-		//			break;
-		//		case FT_PCHAR:
-		//			break; // char *
-		//		case FT_VALUE:
-		//			break; //u++ value
-	}
-	return s;
-}
-
-static String QuoteIdentifier(PGconn* conn, const char* name)
-{
-	if(!conn || !name || !*name)
-		throw Exc("Missing database connection or identifier");
-	char* escaped = PQescapeIdentifier(conn, name, strlen(name));
-	if(!escaped)
-		throw Exc(PQerrorMessage(conn));
-	String result = escaped;
-	PQfreemem(escaped);
-	return result;
+	PQcancel(_cancel, err, sizeof(err));
 }
 
 bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
@@ -740,8 +702,10 @@ bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
 		return false;
 
 	try {
-		String tbl = QuoteIdentifier(_conn, table);
-		auto column = [&](int i) { return QuoteIdentifier(_conn, def.GetFieldDef(i).GetFieldName()); };
+		String tbl = pg_detail::QuotePgIdentifier(_conn, table);
+		auto column = [&](int i) {
+			return pg_detail::QuotePgIdentifier(_conn, def.GetFieldDef(i).GetFieldName());
+		};
 		String key = column(pkey_index);
 		String sql;
 		if(rs(pkey_index).IsNull()) {
@@ -758,7 +722,7 @@ bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
 					values << ',';
 				}
 				sql << column(i);
-				values << SqlFieldValue(rs, i);
+				values << pg_detail::FormatPgSqlField(rs, i);
 			}
 			sql << ") VALUES (" << values << ") RETURNING " << key;
 			auto result = Open(sql);
@@ -766,9 +730,9 @@ bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
 			   result.GetRecordDef().GetFieldDef(0).GetFieldType() != type)
 				return false;
 			switch(type) {
-			case FT_INT16: rs(pkey_index).Set(result(0).Get<int16>()); break;
-			case FT_INT32: rs(pkey_index).Set(result(0).Get<int32>()); break;
-			case FT_INT64: rs(pkey_index).Set(result(0).Get<int64>()); break;
+			case FT_INT16:  rs(pkey_index).Set(result(0).Get<int16>()); break;
+			case FT_INT32:  rs(pkey_index).Set(result(0).Get<int32>()); break;
+			case FT_INT64:  rs(pkey_index).Set(result(0).Get<int64>()); break;
 			case FT_STRING: rs(pkey_index).Set(result(0).Get<String>()); break;
 			default: return false;
 			}
@@ -783,9 +747,9 @@ bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
 			if(!first)
 				sql << ',';
 			first = false;
-			sql << column(i) << '=' << SqlFieldValue(rs, i);
+			sql << column(i) << '=' << pg_detail::FormatPgSqlField(rs, i);
 		}
-		sql << " WHERE " << key << '=' << SqlFieldValue(rs, pkey_index);
+		sql << " WHERE " << key << '=' << pg_detail::FormatPgSqlField(rs, pkey_index);
 		// A stale key must not silently create another record.
 		return ExecSQL(sql) == 1;
 	}
@@ -793,12 +757,17 @@ bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
 		RLOG(e);
 		return false;
 	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
+		return false;
+	}
 }
 
 RecordSet Connection::RecordSetFromTable(const char* tbl)
 {
-	return Open(String().Cat() << "SELECT * FROM " << QuoteIdentifier(_conn, tbl) << " WHERE FALSE");
+	return Open(String().Cat() << "SELECT * FROM " << pg_detail::QuotePgIdentifier(_conn, tbl)
+	                           << " WHERE FALSE");
 }
 
-}
+} // namespace pg
 END_NAMESPACE

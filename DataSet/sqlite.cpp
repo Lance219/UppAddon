@@ -6,8 +6,9 @@ using namespace Upp;
 
 BEGIN_NAMESPACE_LZ
 namespace sqlite {
+namespace sqlite_detail {
 
-static FieldTypeId InferSqliteDeclType(const char* decl)
+FieldTypeId InferSqliteDeclType(const char* decl)
 {
 	if(!decl || !*decl)
 		return FT_UNKNOWN;
@@ -26,7 +27,7 @@ static FieldTypeId InferSqliteDeclType(const char* decl)
 	return FT_UNKNOWN;
 }
 
-static FieldTypeId SqliteRuntimeTypeToFieldType(int sqliteType)
+FieldTypeId SqliteRuntimeTypeToFieldType(int sqliteType) noexcept
 {
 	switch(sqliteType) {
 	case SQLITE_INTEGER: return FT_INT64;
@@ -36,6 +37,121 @@ static FieldTypeId SqliteRuntimeTypeToFieldType(int sqliteType)
 	default:             return FT_STRING;
 	}
 }
+
+void BindSqliteParams(sqlite3* db, sqlite3_stmt* stmt, const Vector<Value>& params)
+{
+	const int n = params.GetCount();
+	for(int i = 0; i < n; ++i) {
+		const int idx = i + 1;
+		const Value& v = params[i];
+		int rc = SQLITE_OK;
+		if(Upp::IsNull(v)) {
+			rc = sqlite3_bind_null(stmt, idx);
+		}
+		else if(v.Is<bool>()) {
+			rc = sqlite3_bind_int(stmt, idx, static_cast<bool>(v) ? 1 : 0);
+		}
+		else if(v.GetType() == INT_V || v.GetType() == INT64_V) {
+			rc = sqlite3_bind_int64(stmt, idx, int64(v));
+		}
+		else if(IsNumber(v)) {
+			rc = sqlite3_bind_double(stmt, idx, double(v));
+		}
+		else if(v.Is<Date>()) {
+			String s = FormatDate(Date(v), "YYYY-MM-DD");
+			rc = sqlite3_bind_text(stmt, idx, s.Begin(), s.GetCount(), SQLITE_TRANSIENT);
+		}
+		else if(v.Is<Time>()) {
+			String s = FormatTime(Time(v), "YYYY-MM-DD hh:mm:ss");
+			rc = sqlite3_bind_text(stmt, idx, s.Begin(), s.GetCount(), SQLITE_TRANSIENT);
+		}
+		else {
+			String s = AsString(v);
+			rc = sqlite3_bind_text(stmt, idx, s.Begin(), s.GetCount(), SQLITE_TRANSIENT);
+		}
+		if(rc != SQLITE_OK)
+			throw Exc(sqlite3_errmsg(db));
+	}
+}
+
+RecordSet ReadStatement(sqlite3* db, sqlite3_stmt* stmt)
+{
+	RecordSet r;
+	if(!stmt)
+		return r;
+
+	const int num_cols = sqlite3_column_count(stmt);
+	Vector<FieldTypeId> colTypes;
+	colTypes.SetCount(num_cols, FT_UNKNOWN);
+	for(int i = 0; i < num_cols; ++i)
+		colTypes[i] = InferSqliteDeclType(sqlite3_column_decltype(stmt, i));
+
+	bool inited = false;
+	auto initSchema = [&](bool hasRow) {
+		for(int i = 0; i < num_cols; ++i) {
+			FieldTypeId tid = colTypes[i];
+			if(tid == FT_UNKNOWN) {
+				if(hasRow) {
+					int rt = sqlite3_column_type(stmt, i);
+					tid = (rt == SQLITE_NULL) ? FT_STRING : SqliteRuntimeTypeToFieldType(rt);
+				}
+				else {
+					tid = FT_STRING;
+				}
+				colTypes[i] = tid;
+			}
+			const char* colName = sqlite3_column_name(stmt, i);
+			r.AddField(colName ? colName : "", tid);
+		}
+		if(num_cols > 0)
+			r.PhysicalLayout();
+		inited = true;
+	};
+
+	int code = SQLITE_DONE;
+	while((code = sqlite3_step(stmt)) == SQLITE_ROW) {
+		if(!inited)
+			initSchema(true);
+
+		r.AppendRecord();
+		RecordSet::Record rec = r.Row(r.RecordCount() - 1);
+		for(int i = 0; i < num_cols; ++i) {
+			if(sqlite3_column_type(stmt, i) == SQLITE_NULL)
+				continue;
+			switch(colTypes[i]) {
+			case FT_INT64:
+				rec[i].Set(int64(sqlite3_column_int64(stmt, i)));
+				break;
+			case FT_DOUBLE:
+				rec[i].Set(sqlite3_column_double(stmt, i));
+				break;
+			case FT_BOOL:
+				rec[i].Set(sqlite3_column_int(stmt, i) != 0);
+				break;
+			case FT_BLOB: {
+				const void* ptr = sqlite3_column_blob(stmt, i);
+				const int len = sqlite3_column_bytes(stmt, i);
+				rec[i].Set(Blob(ptr, size_t(len)));
+				break;
+			}
+			default: {
+				const unsigned char* txt = sqlite3_column_text(stmt, i);
+				const int len = sqlite3_column_bytes(stmt, i);
+				rec[i].Set(String(txt ? reinterpret_cast<const char*>(txt) : "", len));
+				break;
+			}
+			}
+		}
+	}
+	if(code != SQLITE_DONE)
+		throw Exc(sqlite3_errmsg(db));
+	if(!inited && num_cols > 0)
+		initSchema(false);
+	r.First();
+	return r;
+}
+
+} // namespace sqlite_detail
 
 Connection::Connection(const char* file)
 {
@@ -64,94 +180,105 @@ int Connection::ExecSQL(const char* sql) const
 	return sqlite3_changes(_db);
 }
 
-RecordSet Connection::Open(const char* sql) const
+int Connection::ExecParams(const char* sql, const Vector<Value>& params) const
 {
+	if(!_db || !sql)
+		return 0;
 	sqlite3_stmt* stmt = nullptr;
-	RecordSet r;
-	if(_db == nullptr || sql == nullptr)
-		return r;
-
 	if(SQLITE_OK != sqlite3_prepare_v2(_db, sql, -1, &stmt, nullptr)) {
 		String err = sqlite3_errmsg(_db);
 		if(stmt)
 			sqlite3_finalize(stmt);
-		throw Upp::Exc(err.IsEmpty() ? "Error running sqlite::Connection::Open()" : err);
+		throw Exc(err.IsEmpty() ? "Error preparing sqlite::Connection::ExecParams()" : err);
 	}
 	std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
 	if(!stmt)
+		return 0;
+	sqlite_detail::BindSqliteParams(_db, stmt, params);
+	int code = sqlite3_step(stmt);
+	if(code != SQLITE_DONE && code != SQLITE_ROW)
+		throw Exc(sqlite3_errmsg(_db));
+	return sqlite3_changes(_db);
+}
+
+RecordSet Connection::Open(const char* sql) const
+{
+	RecordSet r;
+	if(_db == nullptr || sql == nullptr)
 		return r;
 
-	const int num_cols = sqlite3_column_count(stmt);
-	Vector<FieldTypeId> declTypes;
-	declTypes.SetCount(num_cols, FT_UNKNOWN);
-	for(int i = 0; i < num_cols; ++i)
-		declTypes[i] = InferSqliteDeclType(sqlite3_column_decltype(stmt, i));
-
-	bool inited = false;
-	auto initSchema = [&](bool hasRow) {
-		for(int i = 0; i < num_cols; ++i) {
-			FieldTypeId tid = declTypes[i];
-			if(tid == FT_UNKNOWN) {
-				if(hasRow) {
-					int rt = sqlite3_column_type(stmt, i);
-					tid = (rt == SQLITE_NULL) ? FT_STRING : SqliteRuntimeTypeToFieldType(rt);
-				}
-				else {
-					tid = FT_STRING;
-				}
-			}
-			const char* colName = sqlite3_column_name(stmt, i);
-			r.AddField(colName ? colName : "", tid);
-		}
-		if(num_cols > 0)
-			r.PhysicalLayout();
-		inited = true;
-	};
-
-	int code = SQLITE_DONE;
-	while((code = sqlite3_step(stmt)) == SQLITE_ROW) {
-		if(!inited)
-			initSchema(true);
-
-		r.Append();
-		for(int i = 0; i < num_cols; ++i) {
-			if(sqlite3_column_type(stmt, i) == SQLITE_NULL)
-				continue;
-			switch(r.GetRecordDef().GetFieldDef(i).GetFieldType()) {
-			case FT_INT64:
-				r(i).Set(int64(sqlite3_column_int64(stmt, i)));
-				break;
-			case FT_DOUBLE:
-				r(i).Set(sqlite3_column_double(stmt, i));
-				break;
-			case FT_BOOL:
-				r(i).Set(sqlite3_column_int(stmt, i) != 0);
-				break;
-			case FT_BLOB:
-				r(i).Set(Blob(sqlite3_column_blob(stmt, i), sqlite3_column_bytes(stmt, i)));
-				break;
-			default:
-				r(i).Set(String(reinterpret_cast<const char*>(sqlite3_column_text(stmt, i)),
-				                sqlite3_column_bytes(stmt, i)));
-				break;
-			}
-		}
+	sqlite3_stmt* stmt = nullptr;
+	if(SQLITE_OK != sqlite3_prepare_v2(_db, sql, -1, &stmt, nullptr)) {
+		String err = sqlite3_errmsg(_db);
+		if(stmt)
+			sqlite3_finalize(stmt);
+		throw Exc(err.IsEmpty() ? "Error running sqlite::Connection::Open()" : err);
 	}
-	if(code != SQLITE_DONE)
-		throw Exc(sqlite3_errmsg(_db));
-	if(!inited && num_cols > 0)
-		initSchema(false);
-	r.First();
-	return r;
+	std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+	return sqlite_detail::ReadStatement(_db, stmt);
+}
+
+RecordSet Connection::OpenParams(const char* sql, const Vector<Value>& params) const
+{
+	RecordSet r;
+	if(_db == nullptr || sql == nullptr)
+		return r;
+
+	sqlite3_stmt* stmt = nullptr;
+	if(SQLITE_OK != sqlite3_prepare_v2(_db, sql, -1, &stmt, nullptr)) {
+		String err = sqlite3_errmsg(_db);
+		if(stmt)
+			sqlite3_finalize(stmt);
+		throw Exc(err.IsEmpty() ? "Error running sqlite::Connection::OpenParams()" : err);
+	}
+	std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+	sqlite_detail::BindSqliteParams(_db, stmt, params);
+	return sqlite_detail::ReadStatement(_db, stmt);
+}
+
+bool Connection::TryOpen(const char* sql, RecordSet& r) const
+{
+	String savedName = r.GetName();
+	try {
+		r = Open(sql);
+		if(!savedName.IsEmpty())
+			r.SetName(savedName);
+	}
+	catch(const Exc& e) {
+		RLOG(e);
+		return false;
+	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
+		return false;
+	}
+	return true;
+}
+
+bool Connection::TryExecSQL(const char* sql, int& rowsAffected) const
+{
+	try {
+		rowsAffected = ExecSQL(sql);
+	}
+	catch(const Exc& e) {
+		RLOG(e);
+		return false;
+	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
+		return false;
+	}
+	return true;
 }
 
 bool Connection::TableExists(const char* tblname)
 {
 	if(!_db || !tblname)
 		return false;
-	return Open(String().Cat() << "SELECT 1 AS cnt FROM sqlite_master "
-	                              "WHERE type='table' AND LOWER(name)="
-	                           << SqlFieldValue(ToLower(tblname)))
+	Vector<Value> params;
+	params.Add(ToLower(String(tblname)));
+	return OpenParams("SELECT 1 AS cnt FROM sqlite_master WHERE type='table' AND LOWER(name)=?",
+	                  params)
 	           .RecordCount() != 0;
 }
 
@@ -159,9 +286,10 @@ bool Connection::TableHasColumn(const char* tblname, const char* colname)
 {
 	if(!_db || !tblname || !colname)
 		return false;
-	return Open(String().Cat() << "SELECT 1 AS cnt FROM pragma_table_info("
-	                           << SqlFieldValue(tblname) << ") WHERE LOWER(name)="
-	                           << SqlFieldValue(ToLower(colname)))
+	Vector<Value> params;
+	params.Add(String(tblname));
+	params.Add(ToLower(String(colname)));
+	return OpenParams("SELECT 1 AS cnt FROM pragma_table_info(?) WHERE LOWER(name)=?", params)
 	           .RecordCount() != 0;
 }
 
@@ -169,5 +297,5 @@ void Connection::BeginTrans() { ExecSQL("BEGIN TRANSACTION"); }
 void Connection::CommitTrans() { ExecSQL("COMMIT TRANSACTION"); }
 void Connection::RollBack() { ExecSQL("ROLLBACK"); }
 
-}
+} // namespace sqlite
 END_NAMESPACE

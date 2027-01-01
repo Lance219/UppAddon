@@ -39,13 +39,26 @@ public:
 	RecordSet Open(const char* sql) const;
 	int ExecSQL(const char* sql) const;
 
-	Upp::int64 LastInsertRowId() const
+	// Parameterized query execution (null Value entries bind as SQL NULL).
+	RecordSet OpenParams(const char* sql, const Vector<Value>& params) const;
+	int ExecParams(const char* sql, const Vector<Value>& params) const;
+
+	bool TryOpen(const char* sql, RecordSet& r) const;
+	bool TryExecSQL(const char* sql, int& rowsAffected) const;
+
+	Upp::int64 LastInsertRowId() const noexcept
 	{
 		return _db == nullptr ? Upp::int64(Upp::Null) : sqlite3_last_insert_rowid(_db);
 	}
 
-	const char* ErrorMessage() const { return _db ? sqlite3_errmsg(_db) : ""; }
-	const char* DatabaseName() const { return _db ? sqlite3_db_filename(_db, "main") : ""; }
+	bool IsAlive() const noexcept { return _db != nullptr; }
+	bool InTransaction() const noexcept
+	{
+		return _db != nullptr && sqlite3_get_autocommit(_db) == 0;
+	}
+
+	const char* ErrorMessage() const noexcept { return _db ? sqlite3_errmsg(_db) : ""; }
+	const char* DatabaseName() const noexcept { return _db ? sqlite3_db_filename(_db, "main") : ""; }
 
 	void BeginTrans();
 	void CommitTrans();
@@ -58,5 +71,5 @@ private:
 	sqlite3* _db = nullptr;
 };
 
-}
+} // namespace sqlite
 END_NAMESPACE

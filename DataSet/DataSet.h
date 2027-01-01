@@ -1,41 +1,17 @@
 #pragma once
 
-#include <cstdio>
-#include <cstring>
-#include <stdexcept>
-#include <CoreExt/CoreExt.h>
-
-#ifndef _WIN32
-#include <strings.h>
-#endif
-
-// X11 can load FreeType before this header in U++ BLITZ builds.
-// Keep its integer macros out of the field type declarations.
-#pragma push_macro("FT_INT64")
-#pragma push_macro("FT_UINT64")
-#undef FT_INT64
-#undef FT_UINT64
-
-BEGIN_NAMESPACE_LZ
-
-inline int StrICmp(const char* a, const char* b) noexcept
-{
-#ifdef _WIN32
-	return _stricmp(a, b);
-#else
-	return strcasecmp(a, b);
-#endif
-}
-
 #include "bits/Util.h"
 #include "bits/FieldDef.h"
+#include "bits/FieldValue.h"
 #include "bits/RecordDef.h"
 #include "bits/RecordSet.h"
 #include "bits/RecordIndex.h"
 #include "bits/RecordView.h"
 #include "bits/TableCache.h"
 
-// DataSet is an array of RecordSets.
+BEGIN_NAMESPACE_LZ
+
+// DataSet is an ordered collection of named RecordSets.
 class DataSet {
 	using Self = DataSet;
 
@@ -49,6 +25,18 @@ public:
 	// Return index of the named recordset in the current DataSet, or -1 if absent.
 	int IndexOf(const char* RecordSetName) const;
 
+	RecordSet* Find(const char* name)
+	{
+		const int idx = IndexOf(name);
+		return idx >= 0 ? &recordSets[idx] : nullptr;
+	}
+
+	const RecordSet* Find(const char* name) const
+	{
+		const int idx = IndexOf(name);
+		return idx >= 0 ? &recordSets[idx] : nullptr;
+	}
+
 	RecordSet& operator[](int index)
 	{
 		if(index < 0 || index >= recordSets.GetCount())
@@ -58,13 +46,16 @@ public:
 
 	const RecordSet& operator[](int index) const
 	{
-		return const_cast<DataSet&>(*this)[index];
+		if(index < 0 || index >= recordSets.GetCount())
+			throw std::out_of_range("Record set not found");
+		return recordSets[index];
 	}
 
 	RecordSet& operator[](const char* name) { return (*this)[IndexOf(name)]; }
 	const RecordSet& operator[](const char* name) const { return (*this)[IndexOf(name)]; }
 
-	unsigned GetCount() const { return recordSets.GetCount(); }
+	int GetCount() const noexcept { return recordSets.GetCount(); }
+	bool IsEmpty() const noexcept { return recordSets.IsEmpty(); }
 
 	void Reserve(int num_rset) { recordSets.Reserve(num_rset); }
 
@@ -77,8 +68,7 @@ public:
 
 	RecordSet& Add(RecordSet&& rset, const char* name = nullptr)
 	{
-		RecordSet& rs = recordSets.Create();
-		rs = std::move(rset);
+		RecordSet& rs = recordSets.Add(std::move(rset));
 		if(name)
 			rs.SetName(name);
 		return rs;
@@ -102,10 +92,17 @@ public:
 
 	bool Contains(const char* name) const { return IndexOf(name) != -1; }
 
+	auto begin() noexcept { return recordSets.begin(); }
+	auto end() noexcept { return recordSets.end(); }
+	auto begin() const noexcept { return recordSets.begin(); }
+	auto end() const noexcept { return recordSets.end(); }
+	auto cbegin() const noexcept { return recordSets.begin(); }
+	auto cend() const noexcept { return recordSets.end(); }
+
 	Upp::Value ToJsonValue() const;
-	String     ToJson(bool pretty = false) const;
-	bool       FromJsonValue(const Upp::Value& v, String* err = nullptr);
-	bool       FromJson(const String& json, String* err = nullptr);
+	String ToJson(bool pretty = false) const;
+	bool FromJsonValue(const Upp::Value& v, String* err = nullptr);
+	bool FromJson(const String& json, String* err = nullptr);
 
 	void Clear() { recordSets.Clear(); }
 
@@ -114,6 +111,3 @@ private:
 };
 
 END_NAMESPACE
-
-#pragma pop_macro("FT_UINT64")
-#pragma pop_macro("FT_INT64")

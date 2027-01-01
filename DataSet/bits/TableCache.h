@@ -1,5 +1,11 @@
 #pragma once
 
+#include "RecordIndex.h"
+#include "RecordSet.h"
+#include "RecordView.h"
+
+BEGIN_NAMESPACE_LZ
+
 // Backend-agnostic, read-only local table cache backed by a chunked RecordSet,
 // free-list slot reuse, a primary-key index, and an optional delta-loader hook.
 //
@@ -16,7 +22,7 @@ public:
 	{
 		if(pkColumn < 0 || pkColumn >= schema.GetFieldCount())
 			throw std::out_of_range("Invalid primary key column");
-		if(deletedColumn >= schema.GetFieldCount())
+		if(deletedColumn < -1 || deletedColumn >= schema.GetFieldCount())
 			throw std::out_of_range("Invalid deleted column");
 		Clear();
 		data.SetRecordDef(std::move(schema)).PhysicalLayout();
@@ -54,17 +60,12 @@ public:
 	// Returns the number of rows processed, or 0 if no loader is set or not dirty.
 	int Refresh(bool force = false)
 	{
+		if(pkCol < 0)
+			throw std::logic_error("TableCache is not initialized");
 		if(!loader || (!force && !dirty && liveCount > 0))
 			return 0;
 		RecordSet delta = loader(lastSync);
-		int applied = 0;
-		if(pkCol >= 0) {
-			if(data.GetFieldCount() == 0 && delta.GetFieldCount() > 0) {
-				data.SetRecordDef(delta.GetRecordDef()).PhysicalLayout();
-				pkIndex.Bind(data, pkCol);
-			}
-			applied = ApplyDelta(delta);
-		}
+		int applied = ApplyDelta(delta);
 		dirty = false;
 		return applied;
 	}
@@ -75,11 +76,17 @@ public:
 	{
 		if(pkCol < 0)
 			throw std::logic_error("TableCache is not initialized");
-		if(delta.GetFieldCount() != data.GetFieldCount())
+		const int fc = data.GetFieldCount();
+		if(delta.GetFieldCount() != fc)
 			throw std::invalid_argument("Delta schema does not match cache schema");
+		for(int c = 0; c < fc; ++c) {
+			if(delta.GetRecordDef().GetFieldDef(c).GetFieldType() !=
+			   data.GetRecordDef().GetFieldDef(c).GetFieldType())
+				throw std::invalid_argument("Delta column type does not match cache schema");
+		}
 		const int n = delta.RecordCount();
 		for(int r = 0; r < n; ++r) {
-			const RecordSet::Record src = delta[r];
+			const RecordSet::ConstRecord src = delta.ConstRow(r);
 			if(src[pkCol].IsNull())
 				continue;
 			Value key;
@@ -92,12 +99,10 @@ public:
 				isDeleted = flag;
 			}
 
-			if(isDeleted) {
+			if(isDeleted)
 				Remove(key);
-			}
-			else {
+			else
 				UpsertFromRecord(key, src);
-			}
 		}
 		return n;
 	}
@@ -110,14 +115,27 @@ public:
 		if(pkCol < 0)
 			throw std::logic_error("TableCache is not initialized");
 		int slot = pkIndex.Find(key);
-		if(slot < 0) {
+		const bool isNew = (slot < 0);
+		if(isNew) {
 			slot = AllocateSlot();
 			pkIndex.Set(key, slot);
 		}
 		else {
 			data.ResetRow(slot);
 		}
-		setter(data[slot]);
+		try {
+			setter(data.Row(slot));
+		}
+		catch(...) {
+			if(isNew) {
+				pkIndex.Remove(key);
+				data.ResetRow(slot);
+				alive[slot] = false;
+				freeSlots.Add(slot);
+				--liveCount;
+			}
+			throw;
+		}
 		return slot;
 	}
 
@@ -150,12 +168,15 @@ public:
 		int slot = pkIndex.Find(key);
 		if(slot < 0)
 			throw std::out_of_range("Key not found in TableCache");
-		return data[slot];
+		return data.Row(slot);
 	}
 
-	const RecordSet::Record GetRow(const Value& key) const
+	RecordSet::ConstRecord GetRow(const Value& key) const
 	{
-		return const_cast<TableCache*>(this)->GetRow(key);
+		int slot = pkIndex.Find(key);
+		if(slot < 0)
+			throw std::out_of_range("Key not found in TableCache");
+		return data.ConstRow(slot);
 	}
 
 	// Returns a non-destructive RecordView containing only live slot indices.
@@ -167,8 +188,7 @@ public:
 		for(int i = 0; i < alive.GetCount(); ++i)
 			if(alive[i])
 				slots.Add(i);
-		v.Bind(data);
-		v.SetRows(std::move(slots));
+		v.Bind(data, std::move(slots));
 		return v;
 	}
 
@@ -208,22 +228,28 @@ private:
 		return slot;
 	}
 
-	void UpsertFromRecord(const Value& key, const RecordSet::Record& src)
+	// Updates in-place without calling ResetRow() to avoid buffer churn on existing rows.
+	void UpsertFromRecord(const Value& key, const RecordSet::ConstRecord& src)
 	{
-		Upsert(key, [&](RecordSet::Record dst) {
-			const int fc = data.GetFieldCount();
-			for(int c = 0; c < fc; ++c) {
-				if(src[c].IsNull()) {
-					dst[c].SetNull();
-					continue;
-				}
-				const FieldTypeId tid = data.GetRecordDef().GetFieldDef(c).GetFieldType();
-				if(tid == FT_BIT)
-					dst[c].SetBit(src[c].Get<bit>());
-				else
-					dst[c].DoSet(src[c].location(), tid);
+		int slot = pkIndex.Find(key);
+		const bool isNew = (slot < 0);
+		if(isNew) {
+			slot = AllocateSlot();
+			pkIndex.Set(key, slot);
+		}
+		try {
+			data.CopyRowFrom(slot, src);
+		}
+		catch(...) {
+			if(isNew) {
+				pkIndex.Remove(key);
+				data.ResetRow(slot);
+				alive[slot] = false;
+				freeSlots.Add(slot);
+				--liveCount;
 			}
-		});
+			throw;
+		}
 	}
 
 	RecordSet data;
@@ -237,3 +263,5 @@ private:
 	bool dirty = true;
 	DeltaLoader loader;
 };
+
+END_NAMESPACE

@@ -1,14 +1,13 @@
-#include "../DataSet.h"
+#include "RecordDef.h"
 #include <algorithm>
 
 BEGIN_NAMESPACE_LZ
 
 RecordDef& RecordDef::AppendRecordDef(const RecordDef& rhs)
 {
-	for(const auto& fld : rhs.fields) {
-		auto& added = Add(fld.name, fld.tid);
-		added.SetNullable(fld.IsNullable());
-	}
+	fields.Reserve(fields.GetCount() + rhs.fields.GetCount());
+	for(const auto& fld : rhs.fields)
+		DoAdd(fld.tid, fld.name, fld.IsNullable());
 	PhysicalLayout();
 	return *this;
 }
@@ -17,8 +16,22 @@ int RecordDef::GetFieldIndex(const char* fldName) const
 {
 	if(!fldName)
 		return -1;
+	if(!layoutDirty && !nameIndex.IsEmpty()) {
+		char stackBuf[FieldDef::max_name_len + 1];
+		size_t len = std::strlen(fldName);
+		if(len <= FieldDef::max_name_len) {
+			for(size_t i = 0; i < len; ++i) {
+				unsigned char c = static_cast<unsigned char>(fldName[i]);
+				stackBuf[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A'))
+				                                     : static_cast<char>(c);
+			}
+			int pos = nameIndex.Find(String(stackBuf, int(len)));
+			return pos >= 0 ? nameIndex[pos] : -1;
+		}
+		return -1; // field names cannot exceed max_name_len
+	}
 	for(int i = 0; i < fields.GetCount(); ++i) {
-		if(StrICmp(GetField(i).name, fldName) == 0)
+		if(StrICmp(fields[i].name, fldName) == 0)
 			return i;
 	}
 	return -1;
@@ -26,11 +39,12 @@ int RecordDef::GetFieldIndex(const char* fldName) const
 
 RecordDef& RecordDef::PhysicalLayout()
 {
+	const int fc = fields.GetCount();
 	Vector<FieldDef*> precdef;
 	Vector<int> freebits;
 
-	precdef.Reserve(fields.GetCount());
-	for(int i = 0; i < fields.GetCount(); ++i)
+	precdef.Reserve(fc);
+	for(int i = 0; i < fc; ++i)
 		precdef.Add(&fields[i]);
 
 	if(precdef.GetCount() > 1) {
@@ -55,7 +69,7 @@ RecordDef& RecordDef::PhysicalLayout()
 			freebits.Add(start * 8 + j);
 
 		start += padding;
-		f->start = start;
+		f->start = static_cast<unsigned>(start);
 		start += static_cast<int>(f->GetFieldSize());
 	}
 
@@ -66,21 +80,58 @@ RecordDef& RecordDef::PhysicalLayout()
 		FieldDef* f = precdef[i];
 		if(f->IsNullable()) {
 			if(j < freebits.GetCount())
-				f->nullbit = freebits[j++];
+				f->nullbit = static_cast<unsigned>(freebits[j++]);
 			else
-				f->nullbit = start++;
+				f->nullbit = static_cast<unsigned>(start++);
+		}
+		else {
+			f->nullbit = unsigned(-1);
 		}
 		if(f->tid == FT_BIT) {
 			if(j < freebits.GetCount())
-				f->start = freebits[j++];
+				f->start = static_cast<unsigned>(freebits[j++]);
 			else
-				f->start = start++;
+				f->start = static_cast<unsigned>(start++);
 		}
 	}
 
 	// An all-bit record still needs storage, even without a byte-aligned field.
 	int bytes = (start + 7) / 8;
 	recordSize = (bytes + max_align - 1) / max_align * max_align;
+
+	// Precompute non-trivial constructor/destructor field lists.
+	ctorFields.Clear();
+	dtorFields.Clear();
+	for(int i = 0; i < fc; ++i) {
+		const FieldDef& f = fields[i];
+		if(f.tid == FT_STRING || f.tid == FT_DATE || f.tid == FT_TIME ||
+		   f.tid == FT_BLOB || f.tid == FT_VALUE) {
+			ctorFields.Add(SpecialField{{}, f.start, f.tid});
+			if(f.tid == FT_STRING || f.tid == FT_BLOB || f.tid == FT_VALUE)
+				dtorFields.Add(SpecialField{{}, f.start, f.tid});
+		}
+	}
+
+	// Build O(1) case-insensitive lookup table for wider schemas.
+	nameIndex.Clear();
+	if(fc > name_index_threshold) {
+		nameIndex.Reserve(fc);
+		char stackBuf[FieldDef::max_name_len + 1];
+		for(int i = 0; i < fc; ++i) {
+			const char* nm = fields[i].name;
+			size_t len = std::strlen(nm);
+			for(size_t k = 0; k < len; ++k) {
+				unsigned char c = static_cast<unsigned char>(nm[k]);
+				stackBuf[k] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A'))
+				                                     : static_cast<char>(c);
+			}
+			String key(stackBuf, int(len));
+			if(nameIndex.Find(key) < 0)
+				nameIndex.Add(std::move(key), i);
+		}
+	}
+
+	layoutDirty = false;
 	return *this;
 }
 

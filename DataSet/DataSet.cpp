@@ -7,7 +7,7 @@ int DataSet::IndexOf(const char* RecordSetName) const
 	if(!RecordSetName)
 		return -1;
 	for(int i = 0; i < recordSets.GetCount(); ++i)
-		if(StrICmp(RecordSetName, (*this)[i].GetName()) == 0)
+		if(StrICmp(RecordSetName, recordSets[i].GetName()) == 0)
 			return i;
 	return -1;
 }
@@ -24,7 +24,44 @@ Value DataSet::ToJsonValue() const
 
 String DataSet::ToJson(bool pretty) const
 {
-	return Upp::AsJSON(ToJsonValue(), pretty);
+	Upp::StringBuffer out;
+	const int n = recordSets.GetCount();
+	if(!pretty) {
+		out << "{\"recordsets\":[";
+		for(int i = 0; i < n; ++i) {
+			if(i > 0)
+				out << ',';
+			out << recordSets[i].ToJson(false);
+		}
+		out << "]}";
+		return String(out);
+	}
+
+	out << "{\n  \"recordsets\": [";
+	if(n > 0) {
+		out << '\n';
+		for(int i = 0; i < n; ++i) {
+			String rsJson = recordSets[i].ToJson(true);
+			const char* p = rsJson.Begin();
+			const char* end = rsJson.End();
+			while(p < end) {
+				out.Cat("    ", 4);
+				const char* nl = static_cast<const char*>(std::memchr(p, '\n', size_t(end - p)));
+				if(!nl) {
+					out.Cat(p, int(end - p));
+					break;
+				}
+				out.Cat(p, int(nl - p + 1));
+				p = nl + 1;
+			}
+			if(i + 1 < n)
+				out << ',';
+			out << '\n';
+		}
+		out << "  ";
+	}
+	out << "]\n}";
+	return String(out);
 }
 
 bool DataSet::FromJsonValue(const Value& v, String* err)
