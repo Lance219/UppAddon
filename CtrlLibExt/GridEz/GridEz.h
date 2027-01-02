@@ -624,6 +624,12 @@ inline GridEz& GridEz::Set(int row, int col, T value)
 	rows.At(row).At(col) = Cell(std::move(value));
 	SyncOrderTokens();
 	InvalidateLayout();
+	if(IsEditing() && !accepting_edit && row == editrow && col == editcol &&
+	   !editctrl->HasFocusDeep()) {
+		editctrl->SetData(Get0(row, col));
+		editctrl->ClearModify();
+		editctrl->Refresh();
+	}
 	return *this;
 }
 
