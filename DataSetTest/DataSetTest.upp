@@ -1,6 +1,7 @@
 uses
 	Core,
 	DataSet,
+	Sqlite,
 	plugin/gtest;
 
 file

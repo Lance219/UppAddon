@@ -4,7 +4,7 @@
 #include <cstring>
 #include <limits>
 
-#include "libpqxx.h"
+#include "Postgres.h"
 
 using namespace Upp;
 

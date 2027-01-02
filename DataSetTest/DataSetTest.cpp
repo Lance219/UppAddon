@@ -1,6 +1,6 @@
 #include <Core/Core.h>
 #include <DataSet/DataSet.h>
-#include <DataSet/sqlite.h>
+#include <Sqlite/Sqlite.h>
 #include <plugin/gtest/gtest.h>
 #include "DataSetTest.h"
 
@@ -823,4 +823,101 @@ TEST(RecordSet, SqliteParamsAndErrorGuards)
 	rd.Append();
 	EXPECT_THROW(rd(0, "d").Set("not-a-date"), std::exception);
 	EXPECT_THROW(rd(0, "t").Set("not-a-time"), std::exception);
+}
+
+TEST(Sqlite, SaveAndRecordSetFromTable)
+{
+	lz::sqlite::Connection db(":memory:");
+	db.ExecSQL("CREATE TABLE item ("
+	           "id INTEGER PRIMARY KEY, "
+	           "name TEXT NOT NULL, "
+	           "amount REAL, "
+	           "active BOOL, "
+	           "payload BLOB)");
+
+	RecordSet rs = db.RecordSetFromTable("item");
+	EXPECT_EQ(rs.RecordCount(), 0);
+	ASSERT_EQ(rs.GetFieldCount(), 5);
+	EXPECT_EQ(rs.GetRecordDef().GetFieldDef(0).GetFieldType(), FT_INT64);
+	EXPECT_EQ(rs.GetRecordDef().GetFieldDef(1).GetFieldType(), FT_STRING);
+	EXPECT_EQ(rs.GetRecordDef().GetFieldDef(2).GetFieldType(), FT_DOUBLE);
+	EXPECT_EQ(rs.GetRecordDef().GetFieldDef(3).GetFieldType(), FT_BOOL);
+	EXPECT_EQ(rs.GetRecordDef().GetFieldDef(4).GetFieldType(), FT_BLOB);
+
+	rs.Append();
+	rs["name"] = "Widget";
+	rs["amount"] = 19.75;
+	rs["active"] = true;
+	const char raw[] = {'A', '\0', 'Z'};
+	rs["payload"] = Blob(raw, sizeof(raw));
+
+	ASSERT_TRUE(db.Save(rs, "item"));
+	ASSERT_FALSE(rs["id"].IsNull());
+	int64 newId = 0;
+	rs["id"].Get(newId);
+	EXPECT_GT(newId, 0);
+
+	// Update existing row.
+	rs["name"] = "Widget Pro";
+	rs["active"] = false;
+	ASSERT_TRUE(db.Save(rs, "item"));
+
+	// Verify persisted values.
+	RecordSet check = db.Open("SELECT id, name, amount, active, payload FROM item");
+	ASSERT_EQ(check.RecordCount(), 1);
+	EXPECT_EQ(check(0, "id").Get<int64>(), newId);
+	EXPECT_EQ(check(0, "name").Get<String>(), "Widget Pro");
+	EXPECT_DOUBLE_EQ(check(0, "amount").Get<double>(), 19.75);
+	EXPECT_FALSE(check(0, "active").Get<bool>());
+	const Blob& gotBlob = check(0, "payload").Get<Blob>();
+	ASSERT_EQ(gotBlob.Length(), sizeof(raw));
+	EXPECT_EQ(std::memcmp(gotBlob.Bytes(), raw, sizeof(raw)), 0);
+
+	// Stale primary key must not silently insert a new row.
+	rs["id"] = int64(999999);
+	EXPECT_FALSE(db.Save(rs, "item"));
+	EXPECT_EQ(db.Open("SELECT COUNT(*) FROM item")(0).Get<int64>(), 1);
+}
+
+TEST(Sqlite, OptionalPasswordEncryptionAndRekey)
+{
+	String path = AppendFileName(GetTempPath(), "dataset_sqlite_enc_" + Format(Uuid::Create()) + ".sqlite");
+	DeleteFile(path);
+
+	// Create encrypted DB.
+	{
+		lz::sqlite::Connection db(path, "secret-1");
+		db.ExecSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)");
+		db.ExecSQL("INSERT INTO notes(body) VALUES ('confidential')");
+	}
+
+	// Plain open and wrong password must both fail immediately.
+	EXPECT_THROW(lz::sqlite::Connection{path}, Upp::Exc);
+	EXPECT_THROW(lz::sqlite::Connection(path, "wrong-pass"), Upp::Exc);
+
+	// Correct password opens and reads cleanly; rekey to a new password.
+	{
+		lz::sqlite::Connection db(path, "secret-1");
+		RecordSet r = db.Open("SELECT body FROM notes");
+		ASSERT_EQ(r.RecordCount(), 1);
+		EXPECT_EQ(r(0, "body").Get<String>(), "confidential");
+		db.Rekey("secret-2");
+	}
+
+	EXPECT_THROW(lz::sqlite::Connection(path, "secret-1"), Upp::Exc);
+
+	// Open with new password, then decrypt via empty Rekey.
+	{
+		lz::sqlite::Connection db(path, "secret-2");
+		EXPECT_EQ(db.Open("SELECT body FROM notes")(0, 0).Get<String>(), "confidential");
+		db.Rekey("");
+	}
+
+	// Decrypted DB now opens without a password.
+	{
+		lz::sqlite::Connection db(path);
+		EXPECT_EQ(db.Open("SELECT body FROM notes")(0, 0).Get<String>(), "confidential");
+	}
+
+	DeleteFile(path);
 }

@@ -2,12 +2,7 @@ description "Dynamic structure for storing SQL query results.\377";
 
 uses
 	Core,
-	CoreExt,
-	plugin/sqlite3;
-
-library(WIN32) libpq.lib;
-
-pkg_config(LINUX|FREEBSD|OPENBSD) libpq;
+	CoreExt;
 
 file
 	DataSet.h,
@@ -26,8 +21,4 @@ file
 	bits/Util.cpp,
 	bits/Util.h,
 	srcimp.tpp,
-	src.tpp,
-	sqlite.h,
-	sqlite.cpp,
-	libpqxx.h,
-	libpqxx.cpp;
+	src.tpp;

@@ -1,0 +1,10 @@
+description "SQLite3 database driver for DataSet\377";
+
+uses
+	Core,
+	DataSet,
+	plugin/sqlite3;
+
+file
+	Sqlite.h,
+	Sqlite.cpp;

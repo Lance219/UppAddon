@@ -1,4 +1,5 @@
-#include "sqlite.h"
+#include "Sqlite.h"
+#include <cstring>
 #include <memory>
 #include <Core/Core.h>
 
@@ -36,6 +37,65 @@ FieldTypeId SqliteRuntimeTypeToFieldType(int sqliteType) noexcept
 	case SQLITE_TEXT:
 	default:             return FT_STRING;
 	}
+}
+
+String QuoteSqliteIdentifier(const char* name)
+{
+	if(!name || !*name)
+		throw Exc("Missing SQLite identifier");
+	String out;
+	out.Cat('"');
+	for(const char* p = name; *p; ++p) {
+		if(*p == '"')
+			out.Cat('"');
+		out.Cat(*p);
+	}
+	out.Cat('"');
+	return out;
+}
+
+String FormatSqliteSqlField(RecordSet& rs, int i)
+{
+	if(rs(i).IsNull())
+		return "NULL";
+	String s;
+	switch(rs.GetRecordDef().GetFieldDef(i).GetFieldType()) {
+	case FT_BIT:
+	case FT_BOOL: {
+		bool v = false;
+		rs(i).Get(v);
+		return v ? "1" : "0";
+	}
+	case FT_INT8:
+	case FT_INT16:
+	case FT_INT32:
+	case FT_INT64:
+	case FT_UINT8:
+	case FT_UINT16:
+	case FT_UINT32:
+	case FT_UINT64:
+	case FT_FLOAT:
+	case FT_DOUBLE:
+		rs(i).Get(s);
+		break;
+	case FT_STRING:
+		s = sql_quote(rs(i).Get<String>());
+		break;
+	case FT_BLOB: {
+		const Blob& b = rs(i).Get<Blob>();
+		s << "X'" << Upp::HexString(b.Bytes(), int(b.Length())) << '\'';
+		break;
+	}
+	case FT_DATE:
+		s << '\'' << FormatDate(rs(i).Get<Date>(), "YYYY-MM-DD") << '\'';
+		break;
+	case FT_TIME:
+		s << '\'' << FormatTime(rs(i).Get<Time>(), "YYYY-MM-DD hh:mm:ss") << '\'';
+		break;
+	default:
+		throw Exc("Unsupported SQLite field type");
+	}
+	return s;
 }
 
 void BindSqliteParams(sqlite3* db, sqlite3_stmt* stmt, const Vector<Value>& params)
@@ -153,7 +213,7 @@ RecordSet ReadStatement(sqlite3* db, sqlite3_stmt* stmt)
 
 } // namespace sqlite_detail
 
-Connection::Connection(const char* file)
+Connection::Connection(const char* file, const char* password)
 {
 	if(sqlite3_open(file, &_db) != SQLITE_OK) {
 		String err = "Out of memory";
@@ -164,6 +224,51 @@ Connection::Connection(const char* file)
 		}
 		throw Exc(err);
 	}
+	if(password && *password) {
+		int rc = sqlite3_key(_db, password, int(std::strlen(password)));
+		if(rc != SQLITE_OK) {
+			String err = sqlite3_errmsg(_db);
+			sqlite3_close(_db);
+			_db = nullptr;
+			throw Exc(err.IsEmpty() ? "Failed to set SQLite encryption key" : err);
+		}
+	}
+	// Verify readability (fails immediately on wrong key or encrypted DB opened without key).
+	char* errMsg = nullptr;
+	if(sqlite3_exec(_db, "SELECT count(*) FROM sqlite_master", nullptr, nullptr, &errMsg) != SQLITE_OK) {
+		String err = errMsg ? errMsg : sqlite3_errmsg(_db);
+		if(errMsg)
+			sqlite3_free(errMsg);
+		sqlite3_close(_db);
+		_db = nullptr;
+		throw Exc(err.IsEmpty() ? "Failed to open SQLite database" : err);
+	}
+}
+
+void Connection::Rekey(const char* newPassword)
+{
+	if(!_db)
+		throw Exc("No SQLite connection");
+	bool wasWal = false;
+	RecordSet jm;
+	if(TryOpen("PRAGMA journal_mode", jm) && !jm.IsEmpty() && !jm(0).IsNull())
+		wasWal = ToLower(TrimBoth(jm(0).GetOr(""))) == "wal";
+	if(wasWal)
+		ExecSQL("PRAGMA journal_mode = DELETE");
+
+	const bool hasKey = newPassword && *newPassword;
+	int rc = sqlite3_rekey(_db, hasKey ? newPassword : nullptr,
+	                       hasKey ? int(std::strlen(newPassword)) : 0);
+	String err;
+	if(rc != SQLITE_OK)
+		err = sqlite3_errmsg(_db);
+
+	if(wasWal) {
+		int ra = 0;
+		TryExecSQL("PRAGMA journal_mode = WAL", ra);
+	}
+	if(rc != SQLITE_OK)
+		throw Exc(err.IsEmpty() ? "Failed to rekey SQLite database" : err);
 }
 
 int Connection::ExecSQL(const char* sql) const
@@ -271,7 +376,104 @@ bool Connection::TryExecSQL(const char* sql, int& rowsAffected) const
 	return true;
 }
 
-bool Connection::TableExists(const char* tblname)
+bool Connection::Save(RecordSet& rs, const char* table, int pkey_index)
+{
+	if(!table || !*table)
+		table = rs.GetName();
+	const RecordDef& def = rs.GetRecordDef();
+	if(!_db || !*table || rs.Eof() || rs.Bof() || pkey_index < 0 ||
+	   pkey_index >= def.GetFieldCount() || def.GetFieldCount() < 2)
+		return false;
+
+	try {
+		String tbl = sqlite_detail::QuoteSqliteIdentifier(table);
+		auto column = [&](int i) {
+			return sqlite_detail::QuoteSqliteIdentifier(def.GetFieldDef(i).GetFieldName());
+		};
+		String key = column(pkey_index);
+		String sql;
+		if(rs(pkey_index).IsNull()) {
+			const auto type = def.GetFieldDef(pkey_index).GetFieldType();
+			if(type != FT_INT16 && type != FT_INT32 && type != FT_INT64 && type != FT_STRING)
+				return false;
+			String values;
+			sql << "INSERT INTO " << tbl << '(';
+			for(int i = 0; i < def.GetFieldCount(); ++i) {
+				if(i == pkey_index)
+					continue;
+				if(!values.IsEmpty()) {
+					sql << ',';
+					values << ',';
+				}
+				sql << column(i);
+				values << sqlite_detail::FormatSqliteSqlField(rs, i);
+			}
+			sql << ") VALUES (" << values << ") RETURNING " << key;
+			auto result = Open(sql);
+			if(result.IsEmpty() || result(0).IsNull())
+				return false;
+			switch(type) {
+			case FT_INT16: {
+				int16 v = 0;
+				result(0).Get(v);
+				rs(pkey_index).Set(v);
+				break;
+			}
+			case FT_INT32: {
+				int32 v = 0;
+				result(0).Get(v);
+				rs(pkey_index).Set(v);
+				break;
+			}
+			case FT_INT64: {
+				int64 v = 0;
+				result(0).Get(v);
+				rs(pkey_index).Set(v);
+				break;
+			}
+			case FT_STRING: {
+				String v;
+				result(0).Get(v);
+				rs(pkey_index).Set(v);
+				break;
+			}
+			default:
+				return false;
+			}
+			return true;
+		}
+
+		sql << "UPDATE " << tbl << " SET ";
+		bool first = true;
+		for(int i = 0; i < def.GetFieldCount(); ++i) {
+			if(i == pkey_index)
+				continue;
+			if(!first)
+				sql << ',';
+			first = false;
+			sql << column(i) << '=' << sqlite_detail::FormatSqliteSqlField(rs, i);
+		}
+		sql << " WHERE " << key << '=' << sqlite_detail::FormatSqliteSqlField(rs, pkey_index);
+		// A stale key must not silently create another record.
+		return ExecSQL(sql) == 1;
+	}
+	catch(const Exc& e) {
+		RLOG(e);
+		return false;
+	}
+	catch(const std::exception& e) {
+		RLOG(e.what());
+		return false;
+	}
+}
+
+RecordSet Connection::RecordSetFromTable(const char* tbl) const
+{
+	return Open(String().Cat() << "SELECT * FROM " << sqlite_detail::QuoteSqliteIdentifier(tbl)
+	                           << " WHERE 0");
+}
+
+bool Connection::TableExists(const char* tblname) const
 {
 	if(!_db || !tblname)
 		return false;
@@ -282,7 +484,7 @@ bool Connection::TableExists(const char* tblname)
 	           .RecordCount() != 0;
 }
 
-bool Connection::TableHasColumn(const char* tblname, const char* colname)
+bool Connection::TableHasColumn(const char* tblname, const char* colname) const
 {
 	if(!_db || !tblname || !colname)
 		return false;

@@ -23,7 +23,7 @@ public:
 		con._db = nullptr;
 	}
 
-	explicit Connection(const char* file);
+	explicit Connection(const char* file, const char* password = nullptr);
 
 	Connection& operator=(Connection&& con) noexcept
 	{
@@ -46,6 +46,9 @@ public:
 	bool TryOpen(const char* sql, RecordSet& r) const;
 	bool TryExecSQL(const char* sql, int& rowsAffected) const;
 
+	// Encrypt, change passphrase, or decrypt (empty/null newPassword) an open database.
+	void Rekey(const char* newPassword);
+
 	Upp::int64 LastInsertRowId() const noexcept
 	{
 		return _db == nullptr ? Upp::int64(Upp::Null) : sqlite3_last_insert_rowid(_db);
@@ -59,13 +62,17 @@ public:
 
 	const char* ErrorMessage() const noexcept { return _db ? sqlite3_errmsg(_db) : ""; }
 	const char* DatabaseName() const noexcept { return _db ? sqlite3_db_filename(_db, "main") : ""; }
+	sqlite3*    Handle() const noexcept { return _db; }
 
 	void BeginTrans();
 	void CommitTrans();
 	void RollBack();
 
-	bool TableExists(const char* tblname);
-	bool TableHasColumn(const char* tblname, const char* colname);
+	bool Save(RecordSet& rs, const char* tbl, int pkey_index = 0);
+	RecordSet RecordSetFromTable(const char* tbl) const;
+
+	bool TableExists(const char* tblname) const;
+	bool TableHasColumn(const char* tblname, const char* colname) const;
 
 private:
 	sqlite3* _db = nullptr;
